@@ -4,34 +4,17 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
 <style>
-  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; cursor: default; user-select: none; }
-  #shot { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: 0;
-    transition: filter .6s cubic-bezier(.3,.7,.2,1), transform .6s cubic-bezier(.3,.7,.2,1), opacity .25s; }
-  /* No snapshot available: a plain dark veil instead */
-  #veil { position: fixed; inset: 0; background: rgba(8, 16, 26, .6); opacity: 0; transition: opacity .5s; }
-  body.on #shot { opacity: 1; }
-  body.on.noimg #veil { opacity: 1; }
-  body.out #shot, body.out #veil { opacity: 0; transition-duration: .4s; }
-  @media (prefers-reduced-motion: reduce) { * { transition-duration: 0s !important; } }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #000; cursor: default; user-select: none; }
+  /* The window is opaque and only shown once the snapshot is decoded, so it starts identical to the screen. */
+  #shot { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: fill; filter: none; transform: scale(1);
+    transition: filter .6s cubic-bezier(.3,.7,.2,1), transform .6s cubic-bezier(.3,.7,.2,1); }
+  body.noimg #shot { display: none; }
+  body.noimg { background: radial-gradient(120% 90% at 50% 40%, #0c2236, #000); }
+  @media (prefers-reduced-motion: reduce) { #shot { transition-duration: 0s; } }
 </style>
 </head>
 <body>
   <img id="shot" alt="">
-  <div id="veil"></div>
-  <script>
-    const $ = id => document.getElementById(id);
-    window.app.on('water:start', d => {
-      const go = () => requestAnimationFrame(() => {
-        if (d.image) {
-          document.body.classList.add('on');
-          $('shot').style.filter = `blur(${d.blur}px) brightness(${1 - d.dim / 100}) saturate(1.1)`;
-          $('shot').style.transform = `scale(${1 + Math.min(0.08, d.blur / 400)})`;
-        } else document.body.classList.add('on', 'noimg');
-      });
-      if (d.image) { $('shot').src = d.image; $('shot').decode().then(go, go); } else go();
-    });
-    window.app.on('water:end', () => document.body.classList.add('out'));
-    document.addEventListener('contextmenu', e => e.preventDefault());
-  </script>
+<script src="backdrop.js"></script>
 </body>
 </html>

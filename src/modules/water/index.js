@@ -2,6 +2,7 @@
 // nudge on the left of the taskbar, and a short frozen + blurred focus break while you drink.
 const { screen, desktopCapturer, powerMonitor, globalShortcut } = require('electron');
 const path = require('path');
+const fs = require('fs');
 
 const MIN = 60_000;
 const DAY_KEEP = 90; // days of history to keep
@@ -9,7 +10,7 @@ const ui = f => path.join(__dirname, 'ui', f);
 
 let ctx, s, widget, island, panel, focusWins = [];
 let tick = null, pushTimer = null, nudgeTimer = null, focusGuard = null, toTopTimer = null;
-let islandOpening = false, islandReason = null, backdropWins = [];
+let islandOpening = false, islandReason = null, backdropWins = [], blockedPolls = 0, lastBlockedAt = 0;
 let islandOpenedAt = 0, panelHiddenAt = 0, islandRect = null, islandMousePoll = null, islandIgnoring = null;
 
 const defaults = {
@@ -80,6 +81,15 @@ const settingsSchema = [
   { type: 'action', label: 'Try the reminder now', button: 'Show reminder', action: 'testReminder' },
   { type: 'action', label: 'Remove the last glass you logged', button: 'Undo last glass', action: 'undoLast' },
 ];
+
+// Small breadcrumb file (userData\\water-debug.log) so odd reminder behaviour can be traced after the fact.
+function dbg(msg) {
+  try {
+    const f = path.join(ctx.paths.userData, 'water-debug.log');
+    try { if (fs.statSync(f).size > 100_000) fs.writeFileSync(f, ''); } catch {}
+    fs.appendFileSync(f, `${new Date().toISOString()} ${msg}\n`);
+  } catch {}
+}
 
 /* ---------------- state ---------------- */
 const st = () => ctx.state.get();
@@ -201,11 +211,17 @@ function check() {
   const t = now();
   if (S.pausedUntil && S.pausedUntil <= t) { ctx.state.set({ pausedUntil: null }); push(); }
   if (!s.enabled || (S.pausedUntil && S.pausedUntil > t)) return;
-  if (focusWins.length || islandOpening || (island && island.isVisible())) return;
+  // Our own full-screen windows (blur backdrop, 10 second break) look like a fullscreen app to Windows,
+  // so the state is only read while none of them are up.
+  const ours = focusWins.length || islandOpening || backdropWins.length || (island && island.isVisible());
+  if (ours) return;
+  const blocked = blockedBy();
+  if (blocked) lastBlockedAt = t;
   if (!S.nextAt || S.nextAt > t) return;
   if (!inActiveHours(t)) return;
   if (userAway()) return;
-  if (blockedBy()) return; // stays due, so it shows as soon as you are out of it
+  // stays due while you are in a fullscreen app or Do Not Disturb, and shows a few seconds after you leave
+  if (blocked || t - lastBlockedAt < 3000) { if (blocked) dbg(`held: ${blocked}`); return; }
   showIsland('due');
 }
 
@@ -250,7 +266,8 @@ async function showIsland(reason) {
   islandOpening = true;
   try {
     push();
-    islandReason = reason;
+    islandReason = reason; blockedPolls = 0;
+    dbg(`show reminder (${reason}) position=${s.islandPosition} blur=${s.islandBlur} state=${ctx.taskbar.userState()}`);
     const blur = s.islandBlur && s.blurPx > 0;
     if (blur) await showBackdrop();
     const w = ensureIsland();
@@ -278,7 +295,12 @@ async function showIsland(reason) {
   nudgeTimer = setInterval(() => {
     if (!island || !island.isVisible()) return clearInterval(nudgeTimer);
     // A game or Do Not Disturb started while the reminder was up: step aside, it comes back when you are out.
-    if (islandReason === 'due' && blockedBy()) { closeIsland(true); return; }
+    // (Not while our blur backdrop is up: that full-screen window would look like the very app we are avoiding.)
+    if (islandReason === 'due' && !backdropWins.length) {
+      const why = blockedBy();
+      if (why && ++blockedPolls >= 2) { blockedPolls = 0; dbg(`step aside: ${why}`); closeIsland(true); return; }
+      if (!why) blockedPolls = 0;
+    }
     island.setAlwaysOnTop(true, 'screen-saver'); island.moveTop();
     if (s.nudgeMinutes > 0 && now() - islandOpenedAt >= s.nudgeMinutes * MIN) {
       islandOpenedAt = now();
@@ -395,27 +417,39 @@ async function captureShots() {
 // Blurs every display behind the reminder. Clicks on it do nothing, so answer with the buttons.
 async function showBackdrop() {
   hideBackdrop(true);
+  const t0 = now();
   const shots = await captureShots();
   const displays = screen.getAllDisplays();
-  const wins = displays.map(d => {
+  const wins = [];
+  backdropWins = wins;
+  for (const d of displays) {
+    // Same window recipe as the 10 second break: opaque, topmost, exactly the display.
     const w = ctx.createWindow({
       html: ui('backdrop.html'),
       x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
-      frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
-      skipTaskbar: true, alwaysOnTop: true, hasShadow: false, focusable: false, show: false, enableLargerThanScreen: true,
+      frame: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      skipTaskbar: true, alwaysOnTop: true, hasShadow: false, focusable: false, show: false, backgroundColor: '#000000',
+      enableLargerThanScreen: true,
     });
     w.setAlwaysOnTop(true, 'screen-saver');
     w.setBounds(d.bounds);
+    w._ready = new Promise(res => { w._resolveReady = res; });
     const img = shots[String(d.id)];
     w.webContents.once('did-finish-load', () => {
-      ctx.send(w, 'start', { image: img ? 'data:image/jpeg;base64,' + img.toString('base64') : null, blur: s.blurPx, dim: s.dimPercent });
-      if (!w.isDestroyed()) w.showInactive();
+      ctx.send(w, 'start', { image: img ? 'data:image/jpeg;base64,' + img.toString('base64') : null });
     });
-    return w;
-  });
-  backdropWins = wins;
-  // give the first frame a moment so the island does not appear before the blur
-  await new Promise(r => setTimeout(r, 220));
+    wins.push(w);
+  }
+  // Show them only once the snapshot is decoded, so the screen never goes black or flickers first.
+  await Promise.race([Promise.all(wins.map(w => w._ready)), new Promise(r => setTimeout(r, 1500))]);
+  for (const w of wins) {
+    if (w.isDestroyed()) continue;
+    w.setAlwaysOnTop(true, 'screen-saver');
+    w.showInactive();
+    ctx.send(w, 'go', { blur: s.blurPx, dim: s.dimPercent });
+  }
+  dbg(`backdrop up on ${wins.length} display(s) after ${now() - t0} ms`);
+  await new Promise(r => setTimeout(r, 260)); // let the blur start before the card appears
 }
 
 function hideBackdrop(instant) {
@@ -534,6 +568,7 @@ module.exports = {
     ctx.ipc.handle('undoLast', () => undoLast());
     ctx.ipc.on('setWidth', w => widget.setWidth(w));
     ctx.ipc.on('islandRect', r => { islandRect = r; });
+    ctx.ipc.on('backdropReady', e => { const w = backdropWins.find(x => !x.isDestroyed() && x.webContents === e.sender); if (w && w._resolveReady) w._resolveReady(); });
 
     ctx.tray.addItems(() => {
       const snap = snapshot();
