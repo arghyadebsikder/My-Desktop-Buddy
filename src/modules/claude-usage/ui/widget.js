@@ -36,7 +36,6 @@
         $('l2').textContent = `Week ${Math.round(wk.pct)}%`;
       }
       $('l1').textContent = resetsAt ? label : `${Math.round(pct)}% used`;
-      w.title = '';
     } else if (state.local && state.local.available && state.local.block) {
       // No live limits: show the estimated 5-hour block from local logs.
       const b = state.local.block;
@@ -71,6 +70,7 @@
   api.invoke('getState').then((s) => { if (s) { state = s; render(); } });
   setInterval(render, 15_000);
 
+  if (window.app && window.app.on) window.app.on('core:hover', (on) => w.classList.toggle('hovered', !!on));
   w.addEventListener('mouseenter', () => api.send('hover', 'widget', true));
   w.addEventListener('mouseleave', () => api.send('hover', 'widget', false));
   w.addEventListener('click', () => api.send('click'));

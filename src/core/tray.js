@@ -12,7 +12,7 @@ function buildMenu(openSettings) {
   }
   items.push(
     { label: 'Settings', click: () => openSettings() },
-    { label: 'Restart Sidekick', click: () => { app.relaunch(); app.exit(0); } },
+    { label: 'Restart My Desktop Buddy', click: () => { app.relaunch(); app.exit(0); } },
     { label: 'Quit', click: () => app.quit() },
   );
   return Menu.buildFromTemplate(items);
@@ -22,7 +22,7 @@ module.exports = {
   init(openSettings) {
     const file = path.join(__dirname, 'assets', process.platform === 'win32' ? 'tray.ico' : 'tray.png');
     tray = new Tray(nativeImage.createFromPath(file));
-    tray.setToolTip('Sidekick');
+    tray.setToolTip('My Desktop Buddy');
     const pop = () => tray.popUpContextMenu(buildMenu(openSettings));
     tray.on('right-click', pop);
     tray.on('click', () => openSettings());

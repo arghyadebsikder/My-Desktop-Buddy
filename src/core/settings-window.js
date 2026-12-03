@@ -4,13 +4,19 @@ const path = require('path');
 const store = require('./settings');
 const modules = require('./modules');
 const theme = require('./theme');
+const taskbar = require('./taskbar');
 
 let win = null;
 let coreDef = null;
 
 function tabs() {
-  const list = [{ id: 'core', name: 'General', icon: 'gear', schema: coreDef.settingsSchema, values: store.settings.get('core') }];
-  for (const { mod } of modules.loaded) {
+  // The Features list is filled in here, because it depends on which modules exist on disk.
+  const features = modules.features();
+  const schema = coreDef.settingsSchema.map(f => (f.type === 'features' ? { ...f, items: features } : f));
+  const list = [{ id: 'core', name: 'General', icon: 'gear', schema, values: store.settings.get('core') }];
+  const order = store.settings.get('core').order;
+  const mods = modules.loaded.slice().sort((a, b) => taskbar.rank(order, a.mod.id, a.mod.order) - taskbar.rank(order, b.mod.id, b.mod.order));
+  for (const { mod } of mods) {
     if (mod.settingsSchema && mod.settingsSchema.length) {
       list.push({ id: mod.id, name: mod.name || mod.id, icon: mod.icon || '', schema: mod.settingsSchema, values: store.settings.get(mod.id) });
     }
@@ -30,7 +36,7 @@ function open(tab) {
     html: path.join(__dirname, 'settings-window', 'settings.html'),
     query: tab ? { tab } : undefined,
     width: 860, height: 640, minWidth: 640, minHeight: 460,
-    title: 'Sidekick settings',
+    title: 'My Desktop Buddy settings',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     backgroundColor: dark ? '#14181c' : '#f3f5f7',
     titleBarStyle: 'hidden',

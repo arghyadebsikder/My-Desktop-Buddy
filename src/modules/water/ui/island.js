@@ -86,12 +86,10 @@ $('s2').addEventListener('click', () => window.app.send('water:snooze', snap.set
 
 secretTaps(island, () => (snap && snap.settings.secretTaps) || 10, () => { sheet.show(snap && snap.pausedUntil); fit(); }, $('hint'));
 
-// Let clicks fall through the transparent part of this window to the taskbar/desktop.
-let inside = null;
-document.addEventListener('mousemove', e => {
+// Tell the main process where the black island is, so clicks outside it fall through to the taskbar/desktop.
+function reportRect() {
   const r = island.getBoundingClientRect();
-  const now = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-  if (now !== inside) { inside = now; window.app.send('water:islandMouse', now); }
-});
-document.addEventListener('mouseleave', () => { inside = false; window.app.send('water:islandMouse', false); });
-window.app.send('water:islandMouse', false);
+  window.app.send('water:islandRect', island.classList.contains('open') ? { x: r.left, y: r.top, width: r.width, height: r.height } : null);
+}
+island.addEventListener('transitionend', reportRect);
+new ResizeObserver(reportRect).observe(island);

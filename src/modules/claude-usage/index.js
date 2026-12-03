@@ -51,7 +51,7 @@ const settingsSchema = [
   { key: 'refreshMinutes', label: 'Refresh limits every (minutes)', type: 'number', min: MIN_REFRESH_MIN, max: 60, step: 1, help: 'Anthropic rate-limits this endpoint, so keep it at 2 minutes or more.' },
   { type: 'action', label: 'Fetch the latest limits', button: 'Refresh now', action: 'refreshNow' },
 
-  { type: 'section', label: 'Taskbar widget' },
+  { type: 'section', label: 'Widget' },
   {
     key: 'widgetShows', label: 'Widget shows', type: 'select',
     options: [
@@ -353,15 +353,10 @@ function ensurePopup() {
 
 function placePopup(height) {
   if (!popup || popup.isDestroyed()) return;
-  const wb = widget.bounds ? widget.bounds() : widget.win.getBounds();
-  const display = screen.getDisplayMatching(wb);
-  const wa = display.workArea;
-  const tb = taskbarRect();
-  const h = Math.min(Math.max(200, Math.round(height || popup.getBounds().height)), wa.height - 16);
-  const x = Math.min(Math.max(wa.x + 8, wb.x - 8), wa.x + wa.width - POPUP_WIDTH - 8);
-  const top = (tb.edge || (tb.y <= display.bounds.y + 2 ? 'top' : 'bottom')) === 'top';
-  const y = top ? Math.max(wa.y, tb.y + tb.height) + 6 : Math.min(wa.y + wa.height, tb.y) - h - 6;
-  popup.setBounds({ x: Math.round(x), y: Math.round(y), width: POPUP_WIDTH, height: h });
+  const h = Math.max(200, Math.round(height || popup.getBounds().height));
+  // Core works out the spot: off the taskbar, or next to the widget when it lives on the desktop.
+  const b = widget.popupBounds(POPUP_WIDTH, h, 6);
+  popup.setBounds({ x: b.x, y: b.y, width: POPUP_WIDTH, height: b.height });
 }
 
 function showPopup(pin = false) {
@@ -474,6 +469,17 @@ async function init(c) {
 
   widget = ctx.createWidget({ width: WIDGET_WIDTH, html: path.join(__dirname, 'ui', 'widget.html') });
   widget.win.webContents.on('did-finish-load', push);
+  // Core polls the cursor (the Windows taskbar can swallow DOM hover events).
+  if (typeof widget.onHover === 'function') {
+    widget.onHover((on) => {
+      clearTimeout(showTimer);
+      if (on) showTimer = setTimeout(() => showPopup(false), 220);
+    });
+  }
+  // Dragging a desktop widget or moving it between taskbar and desktop closes the popup.
+  const closeForMove = () => { clearTimeout(showTimer); hidePopup(); };
+  if (typeof widget.onDrag === 'function') widget.onDrag(closeForMove);
+  if (typeof widget.onPlace === 'function') widget.onPlace(closeForMove);
 
   const ipc = ctx.ipc;
   ipc.handle('getState', () => buildState());
@@ -535,4 +541,7 @@ function dispose() {
   popup = null;
 }
 
-module.exports = { id: ID, name: 'Claude usage', order: 20, defaults, settingsSchema, init, dispose };
+module.exports = {
+  id: ID, name: 'Claude usage', order: 20, defaults, settingsSchema, init, dispose,
+  description: 'Your 5-hour and weekly Claude limits with reset countdowns, charts of your usage, and a reminder when a limit resets.',
+};

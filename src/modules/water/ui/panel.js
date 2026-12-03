@@ -36,6 +36,11 @@ function render() {
   st.replaceChildren(Object.assign(document.createElement('span'), { textContent: text }));
   if (btn) { const b = document.createElement('button'); b.className = 'btn small'; b.textContent = btn[0]; b.onclick = btn[1]; st.append(b); }
 
+  drawTimeline(s, t);
+  $('lastAgo').textContent = s.lastDrinkAt && t - s.lastDrinkAt < 20 * 3600e3 ? `Last glass ${fmtDur(t - s.lastDrinkAt)} ago` : 'No glass yet today';
+  const avg = s.history.reduce((a, h) => a + h.count, 0) / s.history.length;
+  $('avg').textContent = `${avg.toFixed(1).replace(/\.0$/, '')} a day on average`;
+
   const max = Math.max(s.goal, ...s.history.map(h => h.count), 1);
   const week = $('week');
   week.innerHTML = '';
@@ -53,7 +58,45 @@ function render() {
   week.append(line);
 }
 
+const NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs, parent) { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); parent.appendChild(n); return n; }
+const DROP = 'M0 -9C0 -9 -5 -3.3 -5 0.1a5 5 0 0 0 10 0C5 -3.3 0 -9 0 -9Z';
+
+// A line from the start of your day to midnight, with a drop for every glass, a tick for now
+// and an amber ring where the next reminder lands.
+function drawTimeline(s, t) {
+  const svg = $('timeline'); svg.replaceChildren();
+  const day0 = new Date(t); day0.setHours(0, 0, 0, 0);
+  const H = 3600e3;
+  let startH = 6;
+  if (s.settings.activeHours) startH = Math.min(startH, Number(String(s.settings.activeStart).split(':')[0]) || 0);
+  const times = s.todayTimes || [];
+  if (times.length) startH = Math.min(startH, new Date(times[0]).getHours());
+  const t0 = day0.getTime() + startH * H, t1 = day0.getTime() + 24 * H;
+  const W = 304, L = 6, R = W - 6, Y = 22;
+  const x = v => L + (Math.min(t1, Math.max(t0, v)) - t0) / (t1 - t0) * (R - L);
+  svgEl('line', { x1: L, x2: R, y1: Y, y2: Y, class: 'axis' }, svg);
+  svgEl('line', { x1: L, x2: x(t), y1: Y, y2: Y, class: 'past' }, svg);
+  for (const h of [startH, 12, 18, 24]) {
+    if (h < startH || (h !== startH && h - startH < 3)) continue;
+    const lbl = h === 24 ? '12 AM' : h === 12 ? '12 PM' : h > 12 ? `${h - 12} PM` : `${h} AM`;
+    const tx = svgEl('text', { x: x(day0.getTime() + h * H), y: Y + 20, class: 'tick', 'text-anchor': h === startH ? 'start' : h === 24 ? 'end' : 'middle' }, svg);
+    tx.textContent = lbl;
+  }
+  if (s.nextAt && !s.pausedUntil && s.enabled && s.nextAt > t && s.nextAt < t1) {
+    const c = svgEl('circle', { cx: x(s.nextAt), cy: Y, r: 5, class: 'next' }, svg);
+    svgEl('title', {}, c).textContent = `Next reminder ${fmtTime(s.nextAt)}`;
+  }
+  svgEl('line', { x1: x(t), x2: x(t), y1: Y - 12, y2: Y + 8, class: 'now' }, svg);
+  for (const tt of times) {
+    const g = svgEl('g', { transform: `translate(${x(tt).toFixed(1)} ${Y - 2})` }, svg);
+    svgEl('path', { d: DROP, fill: 'url(#pipg)', stroke: '#000', 'stroke-width': 1.2 }, g);
+    svgEl('title', {}, g).textContent = `Glass at ${fmtTime(tt)}`;
+  }
+}
+
 window.app.on('water:state', s => { snap = s; render(); });
+window.app.on('water:mode', m => document.body.dataset.mode = m);
 window.app.on('water:opened', ({ edge }) => {
   document.body.classList.toggle('bottom', edge === 'bottom');
   sheet.hide();

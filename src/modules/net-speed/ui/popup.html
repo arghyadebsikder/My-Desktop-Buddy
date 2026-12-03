@@ -1,0 +1,150 @@
+<!doctype html>
+<html data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
+<title>Internet speed</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<div class="card" id="card">
+  <header class="hdr">
+    <div class="ttl">
+      <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 3v12.5M3 12l3.5 3.5L10 12M13.5 17V4.5M10 8l3.5-3.5L17 8"/></svg>
+      <span>Internet speed</span>
+      <span class="badge" id="sel"></span>
+    </div>
+    <div class="acts">
+      <button class="ib" id="btnPin" title="Keep open" aria-label="Keep open">
+        <svg viewBox="0 0 20 20"><path d="M12.5 2.8l4.7 4.7-2.3.8-3 3 .3 3.7-1.2 1.2-3.1-3.1-4 4-.6-.6 4-4-3.1-3.1 1.2-1.2 3.7.3 3-3z"/></svg>
+      </button>
+      <button class="ib" id="btnSettings" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.1M10 15.4v2.1M17.5 10h-2.1M4.6 10H2.5M15.3 4.7l-1.5 1.5M6.2 13.8l-1.5 1.5M15.3 15.3l-1.5-1.5M6.2 6.2L4.7 4.7"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <nav class="seg" role="tablist" aria-label="Views">
+    <button class="seg-b" data-view="live" role="tab">Live</button>
+    <button class="seg-b" data-view="usage" role="tab">Usage</button>
+    <button class="seg-b" data-view="test" role="tab">Speed test</button>
+  </nav>
+
+  <div class="notice" id="notice" hidden></div>
+
+  <!-- ============================ LIVE -->
+  <section class="view" id="vLive">
+    <div class="now">
+      <div class="tile">
+        <div class="t-lab"><i class="sw sw-d"></i>Download</div>
+        <div class="t-big"><b id="nowDown">–</b><small id="nowDownU"></small></div>
+        <div class="t-sub" id="peakDown"></div>
+      </div>
+      <div class="tile">
+        <div class="t-lab"><i class="sw sw-u"></i>Upload</div>
+        <div class="t-big"><b id="nowUp">–</b><small id="nowUpU"></small></div>
+        <div class="t-sub" id="peakUp"></div>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-h">
+        <span class="sec-t">Speed over time</span>
+        <div class="pills" id="liveRange">
+          <button class="pill-b" data-range="60">1 min</button>
+          <button class="pill-b" data-range="300">5 min</button>
+          <button class="pill-b" data-range="3600">1 hour</button>
+        </div>
+      </div>
+      <div class="chart-body live-body">
+        <svg id="liveChart" width="400" height="150"></svg>
+        <div class="tip" id="liveTip" hidden></div>
+      </div>
+      <div class="legend">
+        <span><i class="sw sw-d"></i>Download</span>
+        <span><i class="sw sw-u line"></i>Upload</span>
+        <span class="r" id="liveAvg"></span>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-h"><span class="sec-t">Data used</span></div>
+      <div class="kv" id="usedRows"></div>
+    </div>
+
+    <div class="block">
+      <div class="block-h"><span class="sec-t">Connection</span><button class="link" id="btnAdapters">Change adapter</button></div>
+      <div id="adapters" class="adapters"></div>
+    </div>
+  </section>
+
+  <!-- ============================ USAGE -->
+  <section class="view" id="vUsage" hidden>
+    <div class="block first">
+      <div class="tabs" role="tablist" id="usageTabs">
+        <button class="tab" data-uv="day">Day</button>
+        <button class="tab" data-uv="month">Month</button>
+        <button class="tab" data-uv="year">Year</button>
+        <button class="tab" data-uv="years">10 years</button>
+      </div>
+      <div class="period">
+        <button class="ib nav" id="prevP" aria-label="Previous"><svg viewBox="0 0 20 20"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg></button>
+        <div class="p-title"><b id="pTitle"></b><span id="pSub"></span></div>
+        <button class="ib nav" id="nextP" aria-label="Next"><svg viewBox="0 0 20 20"><path d="M8 4.5l5.5 5.5L8 15.5"/></svg></button>
+      </div>
+      <div class="chart-body bar-body">
+        <svg id="barChart" width="400" height="160"></svg>
+        <div class="tip" id="barTip" hidden></div>
+        <div class="chart-empty" id="barEmpty" hidden></div>
+      </div>
+      <div class="legend">
+        <span><i class="sw sw-d"></i>Download</span>
+        <span><i class="sw sw-u"></i>Upload</span>
+        <span class="r" id="pTotal"></span>
+      </div>
+    </div>
+
+    <div class="block" id="capBlock" hidden>
+      <div class="block-h"><span class="sec-t">Data plan</span><span class="muted" id="capReset"></span></div>
+      <div class="cap-top"><b id="capUsed"></b><span id="capOf"></span></div>
+      <div class="cap-bar"><div class="cap-fill" id="capFill"></div><div class="cap-tick" id="capTick"></div></div>
+      <div class="cap-meta" id="capMeta"></div>
+    </div>
+
+    <div class="block">
+      <div class="block-h"><span class="sec-t">Summary</span></div>
+      <div class="grid" id="sumGrid"></div>
+      <div class="facts" id="facts"></div>
+    </div>
+  </section>
+
+  <!-- ============================ SPEED TEST -->
+  <section class="view" id="vTest" hidden>
+    <div class="block first test-hero">
+      <div class="gauge">
+        <div class="g-lab" id="gLab">Ready</div>
+        <div class="g-big"><b id="gNum">–</b><small id="gUnit">Mbps</small></div>
+        <div class="g-bar"><div class="g-fill" id="gFill"></div></div>
+      </div>
+      <button class="btn primary big" id="btnTest">Start test</button>
+    </div>
+    <div class="block">
+      <div class="res" id="results"></div>
+      <div class="muted small" id="testMeta"></div>
+    </div>
+    <div class="block">
+      <div class="block-h"><span class="sec-t">Earlier tests</span></div>
+      <ul class="hist" id="testHist"></ul>
+      <div class="muted small note">The test measures download, then upload, over several connections at once and ignores the first 2 seconds of each, while the connection is still speeding up. It takes 20 to 35 seconds and uses data from Cloudflare's speed servers: roughly 100 to 600 MB on a fast line, so skip it on a metered connection.</div>
+    </div>
+  </section>
+
+  <footer class="ftr">
+    <span id="ftrL"></span>
+    <span id="ftrR"></span>
+  </footer>
+</div>
+<script src="common.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

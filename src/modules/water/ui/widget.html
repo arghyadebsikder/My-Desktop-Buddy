@@ -11,7 +11,7 @@
     height: 100%; width: 100%; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 8px;
     border-radius: 6px; background: rgba(0,0,0,.004); transition: background .12s;
   }
-  #w:hover { background: var(--tb-hover); }
+  #w:hover, body.hovered #w { background: var(--tb-hover); }
   #w:active { background: var(--tb-press); }
   .drop { width: 22px; height: 28px; flex-shrink: 0; overflow: visible; }
   .drop .shell { fill: none; stroke: var(--tb-muted); stroke-width: 1.6; transition: stroke .3s; }

@@ -1,8 +1,8 @@
 {
-  "name": "sidekick",
-  "productName": "Sidekick",
-  "version": "0.1.0",
-  "description": "Personal all-in-one Windows helper that lives in the taskbar.",
+  "name": "my-desktop-buddy",
+  "productName": "My Desktop Buddy",
+  "version": "0.2.3",
+  "description": "My Desktop Buddy: a personal all-in-one Windows helper for the taskbar and desktop.",
   "main": "src/main.js",
   "author": "Arghya",
   "license": "UNLICENSED",
@@ -10,8 +10,9 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
-    "dist": "electron-builder --win nsis",
-    "dist:portable": "electron-builder --win portable"
+    "dist": "electron-builder --win nsis --x64",
+    "dist:portable": "electron-builder --win portable",
+    "dist:linux": "bash build/make-installer.sh"
   },
   "dependencies": {
     "koffi": "^3.4.0"
@@ -21,22 +22,44 @@
     "electron-builder": "^26.0.0"
   },
   "build": {
-    "appId": "com.arghya.sidekick",
-    "productName": "Sidekick",
-    "directories": { "output": "dist" },
-    "files": ["src/**/*", "package.json"],
-    "asarUnpack": ["node_modules/koffi/**/*"],
+    "appId": "com.arghya.mydesktopbuddy",
+    "productName": "My Desktop Buddy",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/koffi/**/*"
+    ],
     "win": {
-      "target": ["nsis"],
-      "icon": "src/core/assets/icon.ico"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "src/core/assets/icon.ico",
+      "executableName": "My Desktop Buddy"
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
       "runAfterFinish": true,
-      "createDesktopShortcut": false,
+      "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Sidekick"
+      "shortcutName": "My Desktop Buddy",
+      "uninstallDisplayName": "My Desktop Buddy",
+      "artifactName": "My-Desktop-Buddy-Setup-${version}.exe",
+      "installerIcon": "src/core/assets/icon.ico",
+      "uninstallerIcon": "src/core/assets/icon.ico",
+      "deleteAppDataOnUninstall": false
     }
   }
 }

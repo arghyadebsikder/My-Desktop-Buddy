@@ -8,7 +8,7 @@
   html, body { width: 100%; height: 100%; }
   .panel {
     position: absolute; inset: 8px; border-radius: 24px; background: var(--island); padding: 18px 20px 16px;
-    display: flex; flex-direction: column; gap: 16px; overflow: hidden;
+    display: flex; flex-direction: column; gap: 14px; overflow: hidden;
     box-shadow: 0 16px 36px rgba(0,0,0,.4);
     transform-origin: 30px 0; transform: scale(.94) translateY(-6px); opacity: 0;
     transition: transform .34s var(--spring), opacity .16s var(--ease);
@@ -29,13 +29,22 @@
   .status { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--raise); border-radius: 14px; padding: 10px 12px 10px 14px; font-size: 13px; min-height: 44px; }
   .status .small { padding: 6px 12px; border-radius: 10px; font-size: 12.5px; }
   .status.paused { box-shadow: inset 0 0 0 1px rgba(255,181,71,.35); }
-  .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; height: 74px; position: relative; }
+  .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; height: 70px; position: relative; }
   .bar { display: flex; flex-direction: column; align-items: center; gap: 5px; height: 100%; justify-content: flex-end; }
   .bar i { width: 100%; max-width: 22px; border-radius: 6px 6px 3px 3px; background: var(--raise-2); min-height: 4px; }
   .bar.hit i { background: linear-gradient(180deg, #7ddcff, #2a86ec); }
   .bar.today i { box-shadow: 0 0 0 1.5px var(--text); }
   .bar small { font-size: 10.5px; color: var(--muted); }
   .goal-line { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(255,255,255,.22); pointer-events: none; }
+  section { display: flex; flex-direction: column; gap: 8px; }
+  .sec { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; color: var(--muted); }
+  .sec span:first-child { color: var(--text); font-weight: 600; font-size: 13px; }
+  .timeline { width: 100%; height: 44px; overflow: visible; }
+  .timeline .axis { stroke: var(--raise-2); stroke-width: 4; stroke-linecap: round; }
+  .timeline .past { stroke: #2f5f86; stroke-width: 4; stroke-linecap: round; }
+  .timeline .tick { fill: var(--muted); font-size: 9.5px; font-family: var(--body); }
+  .timeline .now { stroke: var(--text); stroke-width: 1.5; }
+  .timeline .next { fill: none; stroke: var(--due); stroke-width: 1.6; }
   .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: auto; }
 </style>
 </head>
@@ -53,7 +62,14 @@
     </div>
     <div class="pips" id="pips" aria-hidden="true"></div>
     <div class="status num" id="status"><span id="statusText"></span></div>
-    <div class="week" id="week" aria-label="Glasses per day this week"></div>
+    <section>
+      <div class="sec"><span>Today</span><span class="num" id="lastAgo"></span></div>
+      <svg class="timeline" id="timeline" viewBox="0 0 304 44" preserveAspectRatio="none" role="img" aria-label="Glasses you drank today"></svg>
+    </section>
+    <section>
+      <div class="sec"><span>This week</span><span class="num" id="avg"></span></div>
+      <div class="week" id="week" aria-label="Glasses per day this week"></div>
+    </section>
     <div class="actions">
       <button class="btn water" id="log">Log a glass</button>
       <button class="btn" id="now">Remind me now</button>

@@ -1,5 +1,8 @@
 // Discovers src/modules/<id>/index.js and gives each one a namespaced context.
-const { BrowserWindow, ipcMain, app } = require('electron');
+// Every module is a "feature" the user can turn on or off in Settings > General, and its widget can
+// sit on the taskbar or on the desktop. Turning a feature off disposes it and cleans up everything
+// it registered through its context, so it can be turned back on later without a restart.
+const { BrowserWindow, ipcMain, app, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const store = require('./settings');
@@ -7,7 +10,9 @@ const taskbar = require('./taskbar');
 const theme = require('./theme');
 
 const PRELOAD = path.join(__dirname, 'preload.js');
-const loaded = []; // { mod, ctx }
+const ROOT = path.join(__dirname, '..', 'modules');
+const registry = []; // { id, name, description, order, dir, file, mod, ctx, res, active }
+const loaded = [];   // { mod, ctx } for the features that are running
 const hooks = { openSettings: () => {}, trayItems: [] };
 
 function baseWebPrefs(extra = {}) {
@@ -33,13 +38,23 @@ function makeWindow(opts = {}) {
   return win;
 }
 
-function createContext(mod) {
+// { enabled, place } for a feature, from the core settings.
+function featureConf(id) {
+  const f = ((store.settings.get('core').features) || {})[id] || {};
+  return { enabled: f.enabled !== false, place: f.place === 'desktop' ? 'desktop' : 'taskbar' };
+}
+
+function createContext(mod, res) {
   const id = mod.id;
   const ch = name => `${id}:${name}`;
+  const track = win => { res.windows.add(win); win.on('closed', () => res.windows.delete(win)); return win; };
   const settingsApi = {
     get: () => store.settings.get(id),
     set: patch => store.settings.set(id, patch),
-    onChange: cb => store.settings.on('change', (mid, all, keys) => { if (mid === id) cb(all, keys); }),
+    onChange: cb => {
+      const fn = (mid, all, keys) => { if (mid === id) cb(all, keys); };
+      store.settings.on('change', fn); res.storeCbs.push(fn);
+    },
   };
   const stateApi = {
     get: () => store.state.get(id),
@@ -51,74 +66,165 @@ function createContext(mod) {
     log: (...a) => console.log(`[${id}]`, ...a),
     settings: settingsApi,
     state: stateApi,
-    paths: { userData: app.getPath('userData'), module: path.join(__dirname, '..', 'modules', id) },
+    paths: { userData: app.getPath('userData'), module: path.join(ROOT, id) },
     theme: () => theme.current(),
-    onTheme: cb => theme.on('change', cb),
-    taskbar: { getRect: () => taskbar.getRect(), isBusy: () => taskbar.isBusy(), userState: () => taskbar.userState() },
-    createWindow: opts => makeWindow(opts),
+    onTheme: cb => { theme.on('change', cb); res.themeCbs.push(cb); },
+    taskbar: { getRect: () => taskbar.getRect(), startX: () => taskbar.startX(), isBusy: () => taskbar.isBusy(), userState: () => taskbar.userState() },
+    createWindow: opts => track(makeWindow(opts)),
     createWidget({ width = 100, html, query, ...rest } = {}) {
-      const win = makeWindow({
+      const place = featureConf(id).place;
+      const win = track(makeWindow({
         html, query,
         width, height: 48,
         frame: false, transparent: true, resizable: false, movable: false,
         minimizable: false, maximizable: false, fullscreenable: false,
-        skipTaskbar: true, alwaysOnTop: true, focusable: false, hasShadow: false,
+        skipTaskbar: true, alwaysOnTop: place === 'taskbar', focusable: false, hasShadow: false,
         ...rest,
-      });
-      win.setAlwaysOnTop(true, 'screen-saver');
-      const entry = { id, order: mod.order || 100, width, win, visible: true, bounds: null };
-      win.once('ready-to-show', () => { taskbar.layout(); win.showInactive(); });
+      }));
+      if (place === 'taskbar') win.setAlwaysOnTop(true, 'screen-saver');
+      const entry = {
+        id, order: mod.order || 100, width, win, visible: true, place, bounds: null, hovered: false,
+        hoverCbs: [], clickCbs: [], placeCbs: [], dragCbs: [],
+      };
+      res.widget = entry;
+      win.once('ready-to-show', () => taskbar.reveal(entry));
       taskbar.add(entry);
       widget = {
         win,
         setWidth(px) { entry.width = Math.max(16, Math.round(px)); taskbar.layout(); },
-        show() { entry.visible = true; taskbar.layout(); win.showInactive(); },
+        show() { entry.visible = true; taskbar.layout(); win.showInactive(); taskbar.reveal(entry); },
         hide() { entry.visible = false; win.hide(); taskbar.layout(); },
         bounds: () => entry.bounds || win.getBounds(),
+        // 'taskbar' or 'desktop'.
+        place: () => entry.place,
+        // fn(place) after the user moves this widget between the taskbar and the desktop.
+        onPlace(fn) { entry.placeCbs.push(fn); },
+        // fn('start' | 'end') while the user drags a desktop widget. Hide popups on 'start'.
+        onDrag(fn) { entry.dragCbs.push(fn); },
+        // fn(true) when the cursor enters the widget, fn(false) when it leaves. Works even when
+        // the taskbar is swallowing mouse events. Renderers also get window.app.on('core:hover', on => ...).
+        onHover(fn) { entry.hoverCbs.push(fn); return () => { const i = entry.hoverCbs.indexOf(fn); if (i >= 0) entry.hoverCbs.splice(i, 1); }; },
+        isHovered: () => entry.hovered,
+        // fn() on a left click. Fires from the DOM click or, when the taskbar swallows it, from the
+        // native mouse-button watcher; never twice for the same press, and not after a drag.
+        onClick(fn) { entry.clickCbs.push(fn); return () => { const i = entry.clickCbs.indexOf(fn); if (i >= 0) entry.clickCbs.splice(i, 1); }; },
+        // Where to put a popup of the given size so it hangs off this widget: below/above the
+        // taskbar for taskbar widgets, below (or above, near the bottom of the screen) desktop widgets.
+        // Returns { x, y, width, height, edge } where edge is 'top' when the popup opens downwards.
+        popupBounds(pw, ph, gap = 6) {
+          const wb = entry.bounds || win.getBounds();
+          const wa = screen.getDisplayMatching(wb).workArea;
+          const h = Math.round(Math.min(ph, wa.height - 16));
+          const x = Math.min(Math.max(wa.x + 8, wb.x - 8), wa.x + wa.width - pw - 8);
+          let y, edge;
+          if (entry.place === 'desktop') {
+            const below = wb.y + wb.height + gap;
+            if (below + h <= wa.y + wa.height - 8 || wb.y - gap - h < wa.y + 8) { y = Math.min(below, wa.y + wa.height - h - 8); edge = 'top'; }
+            else { y = wb.y - gap - h; edge = 'bottom'; }
+          } else {
+            const tb = taskbar.getRect();
+            edge = tb.edge === 'bottom' ? 'bottom' : 'top';
+            y = edge === 'top' ? Math.max(wa.y, tb.y + tb.height) + gap : Math.min(wa.y + wa.height, tb.y) - h - gap;
+          }
+          return { x: Math.round(x), y: Math.round(y), width: pw, height: h, edge };
+        },
       };
       return widget;
     },
     widgetBounds: () => (widget ? widget.bounds() : null),
     ipc: {
-      handle: (name, fn) => ipcMain.handle(ch(name), (e, ...a) => fn(...a, e)),
-      on: (name, fn) => ipcMain.on(ch(name), (e, ...a) => fn(...a, e)),
+      handle: (name, fn) => { ipcMain.removeHandler(ch(name)); ipcMain.handle(ch(name), (e, ...a) => fn(...a, e)); res.handles.push(ch(name)); },
+      on: (name, fn) => { const f = (e, ...a) => fn(...a, e); ipcMain.on(ch(name), f); res.listeners.push([ch(name), f]); },
     },
     send: (win, name, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch(name), data); },
     broadcast: (name, data) => {
       for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(ch(name), data);
     },
-    tray: { addItems: items => hooks.trayItems.push({ id, items }) },
+    tray: { addItems: items => { const g = { id, order: mod.order || 100, items }; hooks.trayItems.push(g); hooks.trayItems.sort((a, b) => (a.order || 100) - (b.order || 100)); res.tray.push(g); } },
     openSettings: moduleId => hooks.openSettings(moduleId || id),
   };
   return ctx;
+}
+
+ipcMain.on('core:domClick', e => {
+  const entry = taskbar.entryFor(e.sender);
+  if (entry) taskbar.fireClick(entry, 'dom');
+});
+
+function freshRequire(f) {
+  // A feature that was turned off and on again gets a clean copy of its code and module state.
+  for (const k of Object.keys(require.cache)) if (k.startsWith(f.dir + path.sep)) delete require.cache[k];
+  const mod = require(f.file);
+  if (!mod.id) mod.id = f.id;
+  return mod;
+}
+
+function start(f) {
+  if (f.active) return;
+  let mod = f.mod;
+  try { if (f.started) mod = f.mod = freshRequire(f); } catch (e) { console.error(`[core] failed to reload module ${f.id}`, e); return; }
+  f.started = true;
+  store.settings.ns(mod.id, mod.defaults || {});
+  const res = { handles: [], listeners: [], storeCbs: [], themeCbs: [], tray: [], windows: new Set(), widget: null };
+  const ctx = createContext(mod, res);
+  Object.assign(f, { ctx, res, active: true });
+  loaded.push({ mod, ctx });
+  loaded.sort((a, b) => (a.mod.order || 100) - (b.mod.order || 100));
+  try { mod.init && mod.init(ctx); console.log(`[core] module ready: ${mod.id}`); }
+  catch (e) { console.error(`[core] module ${mod.id} crashed during init`, e); }
+}
+
+function stop(f) {
+  if (!f.active) return;
+  const { mod, res } = f;
+  try { mod.dispose && mod.dispose(); } catch (e) { console.error(`[core] module ${f.id} failed to dispose`, e); }
+  for (const c of res.handles) ipcMain.removeHandler(c);
+  for (const [c, fn] of res.listeners) ipcMain.removeListener(c, fn);
+  for (const fn of res.storeCbs) store.settings.removeListener('change', fn);
+  for (const fn of res.themeCbs) theme.removeListener('change', fn);
+  for (const g of res.tray) { const i = hooks.trayItems.indexOf(g); if (i >= 0) hooks.trayItems.splice(i, 1); }
+  for (const w of [...res.windows]) { try { if (!w.isDestroyed()) w.destroy(); } catch {} }
+  const i = loaded.findIndex(l => l.mod === mod);
+  if (i >= 0) loaded.splice(i, 1);
+  Object.assign(f, { active: false, ctx: null, res: null });
+  taskbar.layout();
+  console.log(`[core] module stopped: ${f.id}`);
 }
 
 module.exports = {
   hooks,
   loaded,
   makeWindow,
+  featureConf,
+  // Every feature found on disk, running or not, for the Features list in Settings.
+  features() {
+    const order = store.settings.get('core').order;
+    return registry.slice().sort((a, b) => taskbar.rank(order, a.id, a.order) - taskbar.rank(order, b.id, b.order)).map(f => ({ id: f.id, name: f.name, description: f.description, ...featureConf(f.id), active: !!f.active }));
+  },
   loadAll() {
-    const root = path.join(__dirname, '..', 'modules');
-    const dirs = fs.existsSync(root) ? fs.readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory()) : [];
-    const mods = [];
+    const dirs = fs.existsSync(ROOT) ? fs.readdirSync(ROOT, { withFileTypes: true }).filter(d => d.isDirectory()) : [];
     for (const d of dirs) {
-      const file = path.join(root, d.name, 'index.js');
+      const dir = path.join(ROOT, d.name);
+      const file = path.join(dir, 'index.js');
       if (!fs.existsSync(file)) continue;
       try {
         const mod = require(file);
         if (!mod.id) mod.id = d.name;
-        mods.push(mod);
+        registry.push({ id: mod.id, name: mod.name || mod.id, description: mod.description || '', order: mod.order || 100, dir, file, mod, active: false });
       } catch (e) { console.error(`[core] failed to load module ${d.name}`, e); }
     }
-    mods.sort((a, b) => (a.order || 100) - (b.order || 100));
-    for (const mod of mods) {
-      store.settings.ns(mod.id, mod.defaults || {});
-      const ctx = createContext(mod);
-      loaded.push({ mod, ctx });
-      try { mod.init && mod.init(ctx); console.log(`[core] module ready: ${mod.id}`); }
-      catch (e) { console.error(`[core] module ${mod.id} crashed during init`, e); }
-    }
+    registry.sort((a, b) => a.order - b.order);
+    for (const f of registry) if (featureConf(f.id).enabled) start(f);
     return loaded;
+  },
+  // Re-reads Settings > General > Features: starts, stops and moves widgets to match.
+  applyFeatures() {
+    for (const f of registry) {
+      const conf = featureConf(f.id);
+      if (conf.enabled && !f.active) start(f);
+      else if (!conf.enabled && f.active) stop(f);
+      if (f.active && f.res && f.res.widget) taskbar.setPlace(f.res.widget, conf.place);
+    }
   },
   disposeAll() { for (const { mod } of loaded) { try { mod.dispose && mod.dispose(); } catch {} } },
 };

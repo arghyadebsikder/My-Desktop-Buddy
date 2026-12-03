@@ -27,11 +27,10 @@ function render() {
   const title = paused ? `Water reminders paused until ${fmtTime(snap.pausedUntil)}`
     : due ? 'Time to drink water' : `Next water reminder at ${fmtTime(snap.nextAt)}. ${snap.today} of ${snap.goal} glasses today.`;
   document.getElementById('w').setAttribute('aria-label', title);
-  document.getElementById('w').title = title;
-  document.title = title;
 }
 
 window.app.on('water:state', s => { snap = s; render(); });
 window.app.invoke('water:getState').then(s => { snap = s; render(); });
 setInterval(render, 15000);
-document.getElementById('w').addEventListener('click', () => window.app.send('water:widgetClick'));
+// Core tracks hover from the cursor position, which works even when the taskbar takes the mouse.
+window.app.on('core:hover', on => document.body.classList.toggle('hovered', on));

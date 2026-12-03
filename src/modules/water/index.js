@@ -8,8 +8,8 @@ const DAY_KEEP = 90; // days of history to keep
 const ui = f => path.join(__dirname, 'ui', f);
 
 let ctx, s, widget, island, panel, focusWins = [];
-let tick = null, nudgeTimer = null, focusGuard = null, toTopTimer = null;
-let islandOpenedAt = 0, panelHiddenAt = 0;
+let tick = null, pushTimer = null, nudgeTimer = null, focusGuard = null, toTopTimer = null;
+let islandOpenedAt = 0, panelHiddenAt = 0, islandRect = null, islandMousePoll = null, islandIgnoring = null;
 
 const defaults = {
   enabled: true,
@@ -66,7 +66,7 @@ const settingsSchema = [
 
   { type: 'section', label: 'Extras' },
   { key: 'secretTaps', type: 'number', label: 'Taps on empty space that open the pause menu', min: 3, max: 20 },
-  { key: 'showCountdown', type: 'boolean', label: 'Show minutes left on the taskbar' },
+  { key: 'showCountdown', type: 'boolean', label: 'Show minutes left on the widget' },
   { type: 'action', label: 'Try the reminder now', button: 'Show reminder', action: 'testReminder' },
   { type: 'action', label: 'Remove the last glass you logged', button: 'Undo last glass', action: 'undoLast' },
 ];
@@ -115,6 +115,7 @@ function snapshot() {
     snoozed: !!S.snoozed,
     due: !paused && s.enabled && S.nextAt <= t,
     today: todayCount(),
+    todayTimes: log().filter(e => dayKey(e.t) === dayKey(t)).map(e => e.t),
     goal: s.goalGlasses,
     glassMl: s.glassMl,
     history: history(7),
@@ -193,11 +194,19 @@ function check() {
 /* ---------------- windows ---------------- */
 function islandBounds() {
   const r = ctx.taskbar.getRect();
-  const wb = (widget && widget.bounds()) || { x: r.x + 12, y: r.y, width: 110, height: r.height };
+  // The island drops down from just under the taskbar (or rises just above a bottom taskbar),
+  // lined up with the drop, so it never covers the taskbar or the other widgets.
+  const onTaskbar = widget && widget.place() === 'taskbar';
+  const wb = onTaskbar ? widget.bounds() : { x: ctx.taskbar.startX(), y: r.y, width: s.showCountdown ? 104 : 52, height: r.height };
   const width = Math.max(320, Math.min(560, s.islandWidth || 400)) + 40; // + shadow room
-  const height = 260;
-  const y = r.edge === 'top' ? r.y + 4 : r.y - height + r.height - 4;
-  return { x: Math.max(r.x, wb.x - 20), y, width, height, edge: r.edge, pill: { x: 20, width: wb.width, height: Math.min(40, r.height - 8) } };
+  const height = 300;
+  const disp = screen.getDisplayMatching({ x: wb.x, y: wb.y, width: wb.width, height: wb.height });
+  const wa = disp.workArea;
+  const edge = r.edge === 'bottom' ? 'bottom' : 'top';
+  const GAP = 2; // the island itself sits 4px inside the window, so it ends up ~6px off the taskbar
+  const y = edge === 'top' ? Math.max(wa.y, r.y + r.height) + GAP : Math.min(wa.y + wa.height, r.y) - height - GAP;
+  const x = Math.min(Math.max(wa.x, wb.x - 20), wa.x + wa.width - width);
+  return { x, y, width, height, edge, pill: { x: wb.x - x, width: wb.width, height: 36 } };
 }
 
 function ensureIsland() {
@@ -225,6 +234,15 @@ function showIsland(reason) {
   };
   if (w.webContents.isLoading()) w.webContents.once('did-finish-load', open); else open();
   islandOpenedAt = now();
+  // Only the black island takes the mouse; the rest of this transparent window lets clicks through.
+  clearInterval(islandMousePoll); islandIgnoring = null;
+  islandMousePoll = setInterval(() => {
+    if (!island || island.isDestroyed() || !island.isVisible()) { clearInterval(islandMousePoll); return; }
+    const p = screen.getCursorScreenPoint(), wb = island.getBounds();
+    const r = islandRect;
+    const inside = !!r && p.x >= wb.x + r.x && p.x <= wb.x + r.x + r.width && p.y >= wb.y + r.y && p.y <= wb.y + r.y + r.height;
+    if (islandIgnoring !== !inside) { islandIgnoring = !inside; island.setIgnoreMouseEvents(!inside, { forward: true }); }
+  }, 60);
   clearInterval(nudgeTimer);
   nudgeTimer = setInterval(() => {
     if (!island || !island.isVisible()) return clearInterval(nudgeTimer);
@@ -244,33 +262,91 @@ function closeIsland(instant) {
   return new Promise(res => setTimeout(() => { if (island && !island.isDestroyed()) island.hide(); res(); }, 420));
 }
 
+const PANEL_W = 360, PANEL_H = 470;
+let panelMode = null, panelShowT = null, panelLeavePoll = null, outsideSince = 0;
+
+function ensurePanel() {
+  if (panel && !panel.isDestroyed()) return panel;
+  panel = ctx.createWindow({
+    html: ui('panel.html'),
+    width: PANEL_W, height: PANEL_H, frame: false, transparent: true, resizable: false, movable: false,
+    minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true,
+    hasShadow: false, show: false,
+  });
+  panel.setAlwaysOnTop(true, 'screen-saver');
+  // Clicking inside a hover-opened panel focuses it: from then on it stays until you click away.
+  panel.on('focus', () => { panelMode = 'pinned'; stopLeavePoll(); ctx.send(panel, 'mode', 'pinned'); });
+  panel.on('blur', () => setTimeout(() => {
+    if (panel && !panel.isDestroyed() && !panel.isFocused() && panelMode === 'pinned') hidePanel();
+  }, 60));
+  panel.on('closed', () => { panel = null; panelMode = null; });
+  return panel;
+}
+
+function panelVisible() { return !!(panel && !panel.isDestroyed() && panel.isVisible()); }
+
+function openPanel(mode) {
+  const w = ensurePanel();
+  const pos = widget.popupBounds(PANEL_W, PANEL_H, 2);
+  w.setBounds({ x: pos.x, y: pos.y, width: PANEL_W, height: PANEL_H });
+  const wasVisible = panelVisible();
+  panelMode = mode;
+  const show = () => {
+    ctx.send(w, 'state', snapshot());
+    if (!wasVisible) ctx.send(w, 'opened', { edge: pos.edge });
+    ctx.send(w, 'mode', mode);
+    if (mode === 'pinned') { w.show(); w.focus(); stopLeavePoll(); }
+    else { w.showInactive(); startLeavePoll(); }
+    w.setAlwaysOnTop(true, 'screen-saver'); w.moveTop();
+  };
+  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', show); else show();
+}
+
+function hidePanel() {
+  clearTimeout(panelShowT); stopLeavePoll();
+  if (panelVisible()) { panel.hide(); panelHiddenAt = now(); }
+  panelMode = null;
+}
+
+function inRect(p, r, pad = 0) { return r && p.x >= r.x - pad && p.x <= r.x + r.width + pad && p.y >= r.y - pad && p.y <= r.y + r.height + pad; }
+
+function startLeavePoll() {
+  stopLeavePoll(); outsideSince = 0;
+  panelLeavePoll = setInterval(() => {
+    if (!panelVisible() || panelMode !== 'hover') return stopLeavePoll();
+    const p = screen.getCursorScreenPoint();
+    const wb = widget.bounds(), pb = panel.getBounds();
+    const top = Math.min(wb.y + wb.height, pb.y + pb.height), bottom = Math.max(wb.y, pb.y);
+    const bridge = { x: Math.min(wb.x, pb.x), y: Math.min(top, bottom), width: Math.max(wb.x + wb.width, pb.x + pb.width) - Math.min(wb.x, pb.x), height: Math.abs(bottom - top) };
+    // the panel's visible card is inset 8px inside its window
+    const card = { x: pb.x + 8, y: pb.y + 8, width: pb.width - 16, height: pb.height - 16 };
+    if (inRect(p, wb, 2) || inRect(p, card, 4) || inRect(p, bridge)) { outsideSince = 0; return; }
+    if (!outsideSince) outsideSince = now();
+    if (now() - outsideSince > 350) hidePanel();
+  }, 90);
+}
+function stopLeavePoll() { clearInterval(panelLeavePoll); panelLeavePoll = null; }
+
+function onWidgetHover(on) {
+  clearTimeout(panelShowT);
+  if (!on) return; // leaving is handled by the leave poll so you can move into the panel
+  if (panelVisible()) return;
+  if (island && !island.isDestroyed() && island.isVisible()) return; // the reminder already covers this spot
+  if (focusWins.length) return;
+  panelShowT = setTimeout(() => openPanel('hover'), 180);
+}
+
 function togglePanel() {
-  if (panel && !panel.isDestroyed() && panel.isVisible()) { panel.hide(); return; }
+  clearTimeout(panelShowT);
+  if (panelVisible() && panelMode === 'pinned') { hidePanel(); return; }
   if (now() - panelHiddenAt < 300) return; // the click that blurred the panel should just close it
-  if (!panel || panel.isDestroyed()) {
-    panel = ctx.createWindow({
-      html: ui('panel.html'),
-      width: 360, height: 400, frame: false, transparent: true, resizable: false, movable: false,
-      minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true,
-      hasShadow: false, show: false,
-    });
-    panel.setAlwaysOnTop(true, 'screen-saver');
-    panel.on('blur', () => { setTimeout(() => { if (panel && !panel.isDestroyed() && !panel.isFocused()) { panel.hide(); panelHiddenAt = now(); } }, 60); });
-    panel.on('closed', () => { panel = null; });
-  }
-  const r = ctx.taskbar.getRect();
-  const wb = widget.bounds();
-  const [pw, ph] = panel.getSize();
-  const y = r.edge === 'top' ? r.y + r.height + 6 : r.y - ph - 6;
-  panel.setBounds({ x: Math.max(r.x + 6, wb.x - 8), y, width: pw, height: ph });
-  const show = () => { ctx.send(panel, 'state', snapshot()); ctx.send(panel, 'opened', { edge: r.edge }); panel.show(); panel.focus(); };
-  if (panel.webContents.isLoading()) panel.webContents.once('did-finish-load', show); else show();
+  openPanel('pinned');
 }
 
 /* ---------------- focus break ---------------- */
 async function startFocus() {
   await closeIsland(true);
-  if (panel && !panel.isDestroyed()) panel.hide();
+  hidePanel();
   if (!s.focusEnabled) { logDrink(); return; }
 
   const displays = screen.getAllDisplays();
@@ -300,7 +376,8 @@ async function startFocus() {
         primary: d.id === primaryId,
         image: img ? 'data:image/jpeg;base64,' + img.toString('base64') : null,
         seconds: s.focusSeconds, blur: s.blurPx, dim: s.dimPercent, sound: s.sound,
-        today: todayCount(), goal: s.goalGlasses, glassMl: s.glassMl,
+        today: todayCount(),
+        todayTimes: log().filter(e => dayKey(e.t) === dayKey(now())).map(e => e.t), goal: s.goalGlasses, glassMl: s.glassMl,
       });
       w.show();
       if (d.id === primaryId) w.focus();
@@ -325,10 +402,14 @@ function endFocus(drank) {
   else setNext(now() + s.snoozeShort * MIN, { snoozed: true });
 }
 
+const onUnlock = () => setTimeout(check, 1500);
+const onResume = () => setTimeout(check, 3000);
+
 /* ---------------- module ---------------- */
 module.exports = {
   id: 'water',
-  name: 'Water',
+  name: 'Water reminder',
+  description: 'A drop that drains until your next glass, a reminder that grows out of the top of the screen, and a short blurred break while you drink.',
   order: 10,
   defaults,
   settingsSchema,
@@ -355,7 +436,10 @@ module.exports = {
     widget = ctx.createWidget({ width: s.showCountdown ? 104 : 52, html: ui('widget.html') });
 
     ctx.ipc.handle('getState', () => snapshot());
-    ctx.ipc.on('widgetClick', () => togglePanel());
+    widget.onClick(() => togglePanel());
+    widget.onHover(onWidgetHover);
+    widget.onDrag(() => { clearTimeout(panelShowT); hidePanel(); });
+    widget.onPlace(() => { clearTimeout(panelShowT); hidePanel(); });
     ctx.ipc.on('drink', () => startFocus());
     ctx.ipc.on('snooze', m => { closeIsland(); setNext(now() + Number(m) * MIN, { snoozed: true }); });
     ctx.ipc.on('drunk', () => endFocus(true));
@@ -363,16 +447,14 @@ module.exports = {
     ctx.ipc.on('pause', m => pause(m));
     ctx.ipc.on('resume', () => resume());
     ctx.ipc.on('closeIsland', () => closeIsland());
-    ctx.ipc.on('hidePanel', () => { if (panel && !panel.isDestroyed()) panel.hide(); });
-    ctx.ipc.on('openSettings', () => { if (panel && !panel.isDestroyed()) panel.hide(); ctx.openSettings('water'); });
-    ctx.ipc.on('remindNow', () => { if (panel && !panel.isDestroyed()) panel.hide(); showIsland('manual'); });
+    ctx.ipc.on('hidePanel', () => hidePanel());
+    ctx.ipc.on('pinPanel', () => { if (panelVisible()) openPanel('pinned'); });
+    ctx.ipc.on('openSettings', () => { hidePanel(); ctx.openSettings('water'); });
+    ctx.ipc.on('remindNow', () => { hidePanel(); showIsland('manual'); });
     ctx.ipc.handle('testReminder', () => { setTimeout(() => showIsland('test'), 300); return 'Reminder on its way'; });
     ctx.ipc.handle('undoLast', () => undoLast());
     ctx.ipc.on('setWidth', w => widget.setWidth(w));
-    ctx.ipc.on('islandMouse', (inside, e) => {
-      const w = require('electron').BrowserWindow.fromWebContents(e.sender);
-      if (w && !w.isDestroyed()) w.setIgnoreMouseEvents(!inside, { forward: true });
-    });
+    ctx.ipc.on('islandRect', r => { islandRect = r; });
 
     ctx.tray.addItems(() => {
       const snap = snapshot();
@@ -390,10 +472,17 @@ module.exports = {
     });
 
     tick = setInterval(() => { try { check(); } catch (e) { ctx.log(e); } }, 5000);
-    setInterval(push, 30_000); // keeps the countdown and day rollover fresh
-    powerMonitor.on('unlock-screen', () => setTimeout(check, 1500));
-    powerMonitor.on('resume', () => setTimeout(check, 3000));
+    pushTimer = setInterval(push, 30_000); // keeps the countdown and day rollover fresh
+    powerMonitor.on('unlock-screen', onUnlock);
+    powerMonitor.on('resume', onResume);
   },
 
-  dispose() { clearInterval(tick); clearInterval(nudgeTimer); },
+  // Runs when My Desktop Buddy quits or the Water feature is turned off in Settings. Core closes the windows.
+  dispose() {
+    clearInterval(tick); clearInterval(pushTimer); clearInterval(nudgeTimer); clearInterval(islandMousePoll);
+    clearInterval(toTopTimer); clearTimeout(focusGuard); clearTimeout(panelShowT); stopLeavePoll();
+    powerMonitor.removeListener('unlock-screen', onUnlock);
+    powerMonitor.removeListener('resume', onResume);
+    if (focusWins.length) { try { globalShortcut.unregister('Alt+F4'); } catch {} focusWins.forEach(w => { w._allowClose = true; }); focusWins = []; }
+  },
 };

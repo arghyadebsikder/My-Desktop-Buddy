@@ -39,7 +39,7 @@ html, body {
   transition: background-color 120ms ease;
   outline: none;
 }
-.w:hover { background: var(--hover); }
+.w:hover, .w.hovered { background: var(--hover); }
 .w:active { background: var(--press); }
 
 .ring-wrap { position: relative; width: 30px; height: 30px; flex: none; }

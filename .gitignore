@@ -1,4 +1,4 @@
 node_modules/
 dist/
-# Built app (run app\Sidekick.exe). Rebuild instead of committing it.
+# Old portable build (no longer used; the app is installed with dist\My-Desktop-Buddy-Setup-<version>.exe).
 app/

@@ -19,3 +19,13 @@ contextBridge.exposeInMainWorld('app', {
     return () => ipcRenderer.removeListener(ch, fn);
   },
 });
+
+// Desktop widgets can be dragged; the click that ends a drag must not open anything.
+let dragging = false, suppressUntil = 0;
+ipcRenderer.on('core:drag', (_e, on) => { dragging = !!on; if (!on) suppressUntil = Date.now() + 400; });
+
+// Lets core deliver a widget click once, even if the native watcher also saw it.
+window.addEventListener('click', e => {
+  if (dragging || Date.now() < suppressUntil) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+  if (e.button === 0) ipcRenderer.send('core:domClick');
+}, true);
