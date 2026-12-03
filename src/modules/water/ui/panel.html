@@ -22,11 +22,12 @@
   .meta { margin-top: 6px; color: var(--muted); font-size: 12.5px; }
   .icon-btn { appearance: none; border: 0; background: var(--raise); width: 34px; height: 34px; border-radius: 12px; display: grid; place-items: center; color: var(--muted); }
   .icon-btn:hover { background: var(--raise-2); color: var(--text); }
-  .pips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .pips { display: flex; flex-wrap: nowrap; align-items: center; gap: 5px; min-height: 28px; flex-shrink: 0; }
+  .pips .more { font: 600 15px var(--display); color: var(--water); margin-left: 4px; }
   .pip { width: 22px; height: 28px; }
   .pip path { fill: var(--raise-2); }
   .pip.full path { fill: url(#pipg); }
-  .status { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--raise); border-radius: 14px; padding: 10px 12px 10px 14px; font-size: 13px; min-height: 44px; }
+  .status { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--raise); border-radius: 14px; padding: 10px 12px 10px 14px; font-size: 13px; min-height: 44px; }
   .status .small { padding: 6px 12px; border-radius: 10px; font-size: 12.5px; }
   .status.paused { box-shadow: inset 0 0 0 1px rgba(255,181,71,.35); }
   .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; height: 70px; position: relative; }
@@ -36,7 +37,7 @@
   .bar.today i { box-shadow: 0 0 0 1.5px var(--text); }
   .bar small { font-size: 10.5px; color: var(--muted); }
   .goal-line { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(255,255,255,.22); pointer-events: none; }
-  section { display: flex; flex-direction: column; gap: 8px; }
+  section { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
   .sec { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; color: var(--muted); }
   .sec span:first-child { color: var(--text); font-weight: 600; font-size: 13px; }
   .timeline { width: 100%; height: 44px; overflow: visible; }
@@ -45,7 +46,7 @@
   .timeline .tick { fill: var(--muted); font-size: 9.5px; font-family: var(--body); }
   .timeline .now { stroke: var(--text); stroke-width: 1.5; }
   .timeline .next { fill: none; stroke: var(--due); stroke-width: 1.6; }
-  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: auto; }
+  .actions { flex-shrink: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: auto; }
 </style>
 </head>
 <body>

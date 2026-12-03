@@ -1,7 +1,7 @@
 const { fmtDur, fmtTime, secretTaps, drip, pauseSheet } = window.water;
 const island = document.getElementById('island');
 const $ = id => document.getElementById(id);
-let snap = null, pill = { x: 20, width: 110, height: 36 }, closing = null;
+let snap = null, pill = { x: 20, width: 110, height: 36 }, closing = null, mode = 'taskbar';
 
 const sheet = pauseSheet(island, {
   onPick: m => window.app.send('water:pause', m),
@@ -35,21 +35,30 @@ function fit() {
   island.style.borderRadius = '28px';
 }
 
-function open({ edge, pill: p, snap: s }) {
+function open({ edge, mode: m, pill: p, snap: s }) {
   clearTimeout(closing);
+  mode = m || 'taskbar';
   document.body.classList.toggle('bottom', edge === 'bottom');
   pill = p || pill;
   sheet.hide();
   fill(s);
-  // Start as a pill sitting exactly over the taskbar widget, then grow.
   island.style.transition = 'none';
   island.classList.remove('expanded');
+  island.style.transform = '';
   island.style.left = pill.x + 'px';
-  island.style.width = pill.width + 'px';
-  island.style.height = pill.height + 'px';
-  island.style.borderRadius = pill.height / 2 + 'px';
   island.style.top = edge === 'bottom' ? 'auto' : '4px';
   island.style.bottom = edge === 'bottom' ? '4px' : 'auto';
+  if (mode === 'center') {
+    // In the middle of the screen it fades and settles in at full size.
+    fit();
+    island.style.transform = 'scale(.9)';
+    island.classList.remove('open');
+  } else {
+    // Under the taskbar it starts as a pill over the drop, then grows.
+    island.style.width = pill.width + 'px';
+    island.style.height = pill.height + 'px';
+    island.style.borderRadius = pill.height / 2 + 'px';
+  }
   island.getBoundingClientRect();
   island.style.transition = '';
   // restart the glass animation
@@ -57,6 +66,7 @@ function open({ edge, pill: p, snap: s }) {
   liq.style.animation = 'none'; liq.getBoundingClientRect(); liq.style.animation = '';
   requestAnimationFrame(() => {
     island.classList.add('open');
+    island.style.transform = '';
     fit();
     island.classList.add('expanded');
     if (s.settings.sound) drip();
@@ -66,9 +76,13 @@ function open({ edge, pill: p, snap: s }) {
 function close() {
   sheet.hide();
   island.classList.remove('expanded');
-  island.style.width = pill.width + 'px';
-  island.style.height = pill.height + 'px';
-  island.style.borderRadius = pill.height / 2 + 'px';
+  if (mode === 'center') {
+    island.style.transform = 'scale(.94)';
+  } else {
+    island.style.width = pill.width + 'px';
+    island.style.height = pill.height + 'px';
+    island.style.borderRadius = pill.height / 2 + 'px';
+  }
   closing = setTimeout(() => island.classList.remove('open'), 260);
 }
 

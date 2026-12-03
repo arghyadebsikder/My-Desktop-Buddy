@@ -68,7 +68,9 @@ let tbTimer = null;
 function startTaskbarPress(w) {
   if (tbDrag || w.place === 'desktop' || core.taskbarLocked || !w.bounds) return;
   const p = screen.getCursorScreenPoint();
-  tbDrag = { w, sx: p.x, ox: w.bounds.x, moved: false, seq: null };
+  const centres = new Map();
+  for (const o of widgets) if (!o.win.isDestroyed() && o.place !== 'desktop' && o.visible && o.bounds) centres.set(o, o.bounds.x + o.bounds.width / 2);
+  tbDrag = { w, sx: p.x, ox: w.bounds.x, moved: false, seq: null, centres };
   clearInterval(tbTimer);
   tbTimer = setInterval(() => { try { stepTaskbarDrag(); } catch (e) { console.error(e); endTaskbarDrag(); } }, 16);
 }
@@ -95,9 +97,14 @@ function stepTaskbarDrag() {
   const x = Math.round(Math.min(Math.max(d.ox + dx, startAt), startAt + total - w.width));
   // Where would it land? Count the widgets whose slot centre lies to the left of the dragged centre.
   const others = vis.filter(o => o !== w);
-  let cx = startAt, idx = 0;
-  const centre = x + w.width / 2;
-  for (const o of others) { if (cx + o.width / 2 < centre) idx++; cx += o.width + gap; }
+  // Compare with where each widget sat when the drag began, so a small nudge never swaps two widgets.
+  // A widget moves ahead of another once the dragged edge facing it passes that widget's centre.
+  const own = d.centres.get(w) ?? 0, left = x, right = x + w.width;
+  let idx = 0;
+  for (const o of others) {
+    const c = d.centres.get(o) ?? 0;
+    if (c < own ? !(left < c) : right > c) idx++;
+  }
   const seq = others.slice(); seq.splice(idx, 0, w);
   d.seq = seq;
   layout();
@@ -120,7 +127,11 @@ function endTaskbarDrag() {
   for (const fn of w.dragCbs || []) { try { fn('end'); } catch (e) { console.error(e); } }
   // Hidden or off widgets keep their saved place after the ones we just arranged.
   const order = [...ids, ...((core.order || []).filter(id => !ids.includes(id)))];
-  if (hooks.saveOrder) hooks.saveOrder(order); else layout();
+  core = { ...core, order };               // use the new order right away, whatever the store does
+  if (hooks.saveOrder) { try { hooks.saveOrder(order); } catch (e) { console.error(e); } }
+  // Always re-snap every widget into its own slot. If the widget was dropped back where it started the
+  // order is unchanged, the store sends no change event, and nothing else would move it off the drop spot.
+  layout();
 }
 
 function setHovered(w, inside) {
@@ -161,7 +172,7 @@ function trackHover() {
       w.pressStartedInside = false;
     }
     const b = w.bounds;
-    let inside = !!b && w.visible && w.win.isVisible() && Date.now() >= (w.noHoverUntil || 0) &&
+    let inside = !!b && w.visible && w.win.isVisible() &&
       p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
     // A desktop widget can be covered by another window: only count the cursor when it is really on ours.
     if (inside && w.place === 'desktop' && native.available) {
@@ -169,11 +180,17 @@ function trackHover() {
       if (under && under !== (w.hwnd || (w.hwnd = native.hwndOf(w.win)))) inside = false;
     }
     if (pressed && inside) { if (w.place === 'desktop') desktop.startPress(w); else startTaskbarPress(w); }
-    setHovered(w, inside);
+    // Right after a drop, do not let the cursor resting on the widget reopen its popup.
+    setHovered(w, inside && Date.now() >= (w.noHoverUntil || 0));
   }
 }
 
 function keepOnTop() {
+  if (!tbDrag) {
+    let stuck = false;
+    for (const w of widgets) if (w.place !== 'desktop' && w.dragging && !w.win.isDestroyed()) { w.dragging = false; stuck = true; }
+    if (stuck) layout();
+  }
   const busy = core.hideInFullscreen !== false && native.userState() === 'busy';
   for (const w of widgets) {
     if (w.win.isDestroyed() || w.place === 'desktop') continue;

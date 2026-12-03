@@ -1,7 +1,7 @@
 {
   "name": "my-desktop-buddy",
   "productName": "My Desktop Buddy",
-  "version": "0.2.3",
+  "version": "0.2.6",
   "description": "My Desktop Buddy: a personal all-in-one Windows helper for the taskbar and desktop.",
   "main": "src/main.js",
   "author": "Arghya",

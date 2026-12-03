@@ -3,6 +3,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
+!include "LogicLib.nsh"
 
 !define APP_NAME "My Desktop Buddy"
 !define APP_EXE "My Desktop Buddy.exe"
@@ -14,6 +15,31 @@ Unicode true
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define APPROVED_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+
+
+; Closes every running copy of My Desktop Buddy (and the old Sidekick), including its helper processes,
+; and waits (up to ~15 s) until none is left, so the files can be replaced.
+!macro KillApp ID
+  StrCpy $R8 0
+  ${Do}
+    nsExec::Exec 'taskkill /F /T /IM "${APP_EXE}"'
+    Pop $R9
+    nsExec::Exec 'taskkill /F /T /IM "Sidekick.exe"'
+    Pop $R9
+    Sleep 500
+    ; find.exe returns 0 while one is still listed.
+    nsExec::Exec 'cmd /c tasklist /NH /FI "IMAGENAME eq ${APP_EXE}" | find /I "${APP_EXE}"'
+    Pop $R9
+    ${If} $R9 != 0
+      ${Break}
+    ${EndIf}
+    IntOp $R8 $R8 + 1
+    ${If} $R8 >= 30
+      ${Break}
+    ${EndIf}
+  ${Loop}
+  Sleep 500
+!macroend
 
 Name "${APP_NAME}"
 OutFile "${OUTFILE}"
@@ -53,13 +79,34 @@ FunctionEnd
 
 Function .onInit
   ; Close running copies so their files can be replaced: the old portable Sidekick and an older My Desktop Buddy.
-  nsExec::Exec 'taskkill /IM "Sidekick.exe" /F'
-  nsExec::Exec 'taskkill /IM "${APP_EXE}" /F'
-  Sleep 800
+  !insertmacro KillApp onInit
 FunctionEnd
 
 Section "Install"
+  ; Close it again right before copying: it may have been started while the setup pages were open.
+  !insertmacro KillApp install
   SetOutPath "$INSTDIR"
+  ; The exe can stay locked for a moment (antivirus scan, slow shutdown). Wait for it; as a last resort
+  ; move it out of the way, which Windows allows even for a file that is still open.
+  StrCpy $R8 0
+  ${Do}
+    ${IfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+      ${Break}
+    ${EndIf}
+    ClearErrors
+    Delete "$INSTDIR\${APP_EXE}"
+    ${IfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+      ${Break}
+    ${EndIf}
+    Sleep 500
+    IntOp $R8 $R8 + 1
+    ${If} $R8 >= 12
+      Delete "$INSTDIR\old-app.bak"
+      Rename "$INSTDIR\${APP_EXE}" "$INSTDIR\old-app.bak"
+      Delete /REBOOTOK "$INSTDIR\old-app.bak"
+      ${Break}
+    ${EndIf}
+  ${Loop}
   File /r "${SRCDIR}\*"
   WriteUninstaller "$INSTDIR\Uninstall ${APP_NAME}.exe"
 
@@ -92,8 +139,7 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  nsExec::Exec 'taskkill /IM "${APP_EXE}" /F'
-  Sleep 800
+  !insertmacro KillApp uninstall
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   Delete "$DESKTOP\${APP_NAME}.lnk"
   DeleteRegValue HKCU "${RUN_KEY}" "${APP_NAME}"

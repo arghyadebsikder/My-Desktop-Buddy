@@ -66,7 +66,8 @@ module.exports = {
       return { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top };
     } catch { return null; }
   },
-  // 'busy' when a fullscreen app / game / presentation owns the screen, 'locked', or 'normal'.
+  // 'busy' when a fullscreen app / game / presentation owns the screen, 'dnd' when Windows Do Not Disturb
+  // (Focus assist) is on, 'locked', or 'normal'.
   userState() {
     if (!api) return 'normal';
     try {
@@ -74,6 +75,7 @@ module.exports = {
       if (api.SHQueryUserNotificationState(out) !== 0) return 'normal';
       const s = out[0];
       if (s === 2 || s === 3 || s === 4) return 'busy';
+      if (s === 6) return 'dnd'; // QUNS_QUIET_TIME
       if (s === 1) return 'locked';
       return 'normal';
     } catch { return 'normal'; }

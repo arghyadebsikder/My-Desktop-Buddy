@@ -9,6 +9,7 @@ const ui = f => path.join(__dirname, 'ui', f);
 
 let ctx, s, widget, island, panel, focusWins = [];
 let tick = null, pushTimer = null, nudgeTimer = null, focusGuard = null, toTopTimer = null;
+let islandOpening = false, islandReason = null, backdropWins = [];
 let islandOpenedAt = 0, panelHiddenAt = 0, islandRect = null, islandMousePoll = null, islandIgnoring = null;
 
 const defaults = {
@@ -28,11 +29,14 @@ const defaults = {
   activeEnd: '23:30',
   waitWhenAway: true,
   awayMinutes: 5,
-  waitInFullscreen: false,
+  holdFullscreen: true,
+  holdDnd: true,
   nudgeMinutes: 3,
   sound: true,
   secretTaps: 10,
   islandWidth: 400,
+  islandPosition: 'center',
+  islandBlur: true,
   showCountdown: true,
 };
 
@@ -46,10 +50,17 @@ const settingsSchema = [
   { key: 'nudgeMinutes', type: 'number', label: 'Nudge me again if I ignore the reminder', min: 0, max: 60, unit: 'min', help: '0 means never. The reminder stays on screen until you answer it.' },
   { key: 'sound', type: 'boolean', label: 'Play a soft drip sound' },
 
+  { type: 'section', label: 'Reminder popup' },
+  { key: 'islandPosition', type: 'select', label: 'Where the reminder appears', options: [
+    { value: 'center', label: 'Middle of the screen' }, { value: 'taskbar', label: 'Under the taskbar, next to the drop' }] },
+  { key: 'islandBlur', type: 'boolean', label: 'Blur the screen behind the reminder', help: 'Takes a snapshot of your screen and blurs it until you answer. Blur strength and darkness are set under Focus break.' },
+  { key: 'holdFullscreen', type: 'boolean', label: 'Do not show it over a fullscreen app, game or presentation', help: 'The reminder waits and appears as soon as you leave.' },
+  { key: 'holdDnd', type: 'boolean', label: 'Do not show it while Windows Do Not Disturb is on' },
+
   { type: 'section', label: 'Focus break' },
   { key: 'focusEnabled', type: 'boolean', label: 'Freeze and blur the screen while I drink' },
   { key: 'focusSeconds', type: 'number', label: 'Wait before "I have drunk water" unlocks', min: 3, max: 120, unit: 'sec' },
-  { key: 'blurPx', type: 'number', label: 'Blur strength', min: 0, max: 60, unit: 'px' },
+  { key: 'blurPx', type: 'number', label: 'Blur strength', min: 0, max: 60, unit: 'px', help: 'Also used behind the reminder.' },
   { key: 'dimPercent', type: 'number', label: 'Darken the screen', min: 0, max: 90, step: 5, unit: '%' },
 
   { type: 'section', label: 'Daily goal' },
@@ -62,7 +73,6 @@ const settingsSchema = [
   { key: 'activeEnd', type: 'time', label: 'Until', showIf: { activeHours: true } },
   { key: 'waitWhenAway', type: 'boolean', label: 'Hold reminders while I am away from the PC', help: 'Shows the reminder when you come back instead of while nobody is there.' },
   { key: 'awayMinutes', type: 'number', label: 'Count me as away after', min: 1, max: 60, unit: 'min', showIf: { waitWhenAway: true } },
-  { key: 'waitInFullscreen', type: 'boolean', label: 'Hold reminders while a fullscreen app or game is running' },
 
   { type: 'section', label: 'Extras' },
   { key: 'secretTaps', type: 'number', label: 'Taps on empty space that open the pause menu', min: 3, max: 20 },
@@ -178,35 +188,49 @@ function userAway() {
   } catch { return false; }
 }
 
+// Why the reminder must wait right now: a fullscreen app / game / presentation, or Windows Do Not Disturb.
+function blockedBy() {
+  const u = ctx.taskbar.userState();
+  if (s.holdFullscreen && u === 'busy') return 'fullscreen';
+  if (s.holdDnd && u === 'dnd') return 'dnd';
+  return null;
+}
+
 function check() {
   const S = st();
   const t = now();
   if (S.pausedUntil && S.pausedUntil <= t) { ctx.state.set({ pausedUntil: null }); push(); }
   if (!s.enabled || (S.pausedUntil && S.pausedUntil > t)) return;
-  if (focusWins.length || (island && island.isVisible())) return;
+  if (focusWins.length || islandOpening || (island && island.isVisible())) return;
   if (!S.nextAt || S.nextAt > t) return;
   if (!inActiveHours(t)) return;
   if (userAway()) return;
-  if (s.waitInFullscreen && ctx.taskbar.isBusy()) return;
+  if (blockedBy()) return; // stays due, so it shows as soon as you are out of it
   showIsland('due');
 }
 
 /* ---------------- windows ---------------- */
 function islandBounds() {
+  const width = Math.max(320, Math.min(560, s.islandWidth || 400)) + 40; // + shadow room
+  const height = 300;
+  if (s.islandPosition === 'center') {
+    // The card sits slightly above the exact middle, which reads as centered.
+    const wa = screen.getPrimaryDisplay().workArea;
+    const cx = wa.x + wa.width / 2, cy = wa.y + wa.height / 2;
+    return { x: Math.round(cx - width / 2), y: Math.round(cy - 130), width, height, edge: 'top', mode: 'center', pill: { x: 20, width: width - 40, height: 36 } };
+  }
   const r = ctx.taskbar.getRect();
   // The island drops down from just under the taskbar (or rises just above a bottom taskbar),
   // lined up with the drop, so it never covers the taskbar or the other widgets.
   const onTaskbar = widget && widget.place() === 'taskbar';
   const wb = onTaskbar ? widget.bounds() : { x: ctx.taskbar.startX(), y: r.y, width: s.showCountdown ? 104 : 52, height: r.height };
-  const width = Math.max(320, Math.min(560, s.islandWidth || 400)) + 40; // + shadow room
-  const height = 300;
   const disp = screen.getDisplayMatching({ x: wb.x, y: wb.y, width: wb.width, height: wb.height });
   const wa = disp.workArea;
   const edge = r.edge === 'bottom' ? 'bottom' : 'top';
   const GAP = 2; // the island itself sits 4px inside the window, so it ends up ~6px off the taskbar
   const y = edge === 'top' ? Math.max(wa.y, r.y + r.height) + GAP : Math.min(wa.y + wa.height, r.y) - height - GAP;
   const x = Math.min(Math.max(wa.x, wb.x - 20), wa.x + wa.width - width);
-  return { x, y, width, height, edge, pill: { x: wb.x - x, width: wb.width, height: 36 } };
+  return { x, y, width, height, edge, mode: 'taskbar', pill: { x: wb.x - x, width: wb.width, height: 36 } };
 }
 
 function ensureIsland() {
@@ -221,19 +245,26 @@ function ensureIsland() {
   return island;
 }
 
-function showIsland(reason) {
-  push();
-  const w = ensureIsland();
-  const b = islandBounds();
-  w.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
-  const open = () => {
-    ctx.send(w, 'open', { reason, edge: b.edge, pill: b.pill, snap: snapshot() });
-    w.showInactive();
-    w.setAlwaysOnTop(true, 'screen-saver');
-    w.moveTop();
-  };
-  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', open); else open();
-  islandOpenedAt = now();
+async function showIsland(reason) {
+  if (islandOpening) return;
+  islandOpening = true;
+  try {
+    push();
+    islandReason = reason;
+    const blur = s.islandBlur && s.blurPx > 0;
+    if (blur) await showBackdrop();
+    const w = ensureIsland();
+    const b = islandBounds();
+    w.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
+    const open = () => {
+      ctx.send(w, 'open', { reason, edge: b.edge, mode: b.mode, pill: b.pill, snap: snapshot() });
+      w.showInactive();
+      w.setAlwaysOnTop(true, 'screen-saver');
+      w.moveTop();
+    };
+    if (w.webContents.isLoading()) w.webContents.once('did-finish-load', open); else open();
+    islandOpenedAt = now();
+  } finally { islandOpening = false; }
   // Only the black island takes the mouse; the rest of this transparent window lets clicks through.
   clearInterval(islandMousePoll); islandIgnoring = null;
   islandMousePoll = setInterval(() => {
@@ -246,6 +277,8 @@ function showIsland(reason) {
   clearInterval(nudgeTimer);
   nudgeTimer = setInterval(() => {
     if (!island || !island.isVisible()) return clearInterval(nudgeTimer);
+    // A game or Do Not Disturb started while the reminder was up: step aside, it comes back when you are out.
+    if (islandReason === 'due' && blockedBy()) { closeIsland(true); return; }
     island.setAlwaysOnTop(true, 'screen-saver'); island.moveTop();
     if (s.nudgeMinutes > 0 && now() - islandOpenedAt >= s.nudgeMinutes * MIN) {
       islandOpenedAt = now();
@@ -256,8 +289,10 @@ function showIsland(reason) {
 
 function closeIsland(instant) {
   clearInterval(nudgeTimer);
-  if (!island || island.isDestroyed() || !island.isVisible()) return Promise.resolve();
-  if (instant) { island.hide(); return Promise.resolve(); }
+  const hadBackdrop = backdropWins.length > 0;
+  hideBackdrop(instant);
+  if (!island || island.isDestroyed() || !island.isVisible()) return instant && hadBackdrop ? new Promise(r => setTimeout(r, 120)) : Promise.resolve();
+  if (instant) { island.hide(); return hadBackdrop ? new Promise(r => setTimeout(r, 120)) : Promise.resolve(); }
   ctx.send(island, 'close');
   return new Promise(res => setTimeout(() => { if (island && !island.isDestroyed()) island.hide(); res(); }, 420));
 }
@@ -343,6 +378,56 @@ function togglePanel() {
   openPanel('pinned');
 }
 
+/* ---------------- screen snapshot + blurred backdrop ---------------- */
+// One JPEG per display, keyed by display id. Empty when capture is not possible.
+async function captureShots() {
+  const displays = screen.getAllDisplays();
+  const shots = {};
+  try {
+    const maxW = Math.max(...displays.map(d => d.size.width)), maxH = Math.max(...displays.map(d => d.size.height));
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: maxW, height: maxH } });
+    for (const src of sources) shots[String(src.display_id)] = src.thumbnail.toJPEG(82);
+    if (sources.length === 1 && displays.length === 1) shots[String(displays[0].id)] = sources[0].thumbnail.toJPEG(82);
+  } catch (e) { ctx.log('screen capture failed, using dim overlay', e.message); }
+  return shots;
+}
+
+// Blurs every display behind the reminder. Clicks on it do nothing, so answer with the buttons.
+async function showBackdrop() {
+  hideBackdrop(true);
+  const shots = await captureShots();
+  const displays = screen.getAllDisplays();
+  const wins = displays.map(d => {
+    const w = ctx.createWindow({
+      html: ui('backdrop.html'),
+      x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
+      frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      skipTaskbar: true, alwaysOnTop: true, hasShadow: false, focusable: false, show: false, enableLargerThanScreen: true,
+    });
+    w.setAlwaysOnTop(true, 'screen-saver');
+    w.setBounds(d.bounds);
+    const img = shots[String(d.id)];
+    w.webContents.once('did-finish-load', () => {
+      ctx.send(w, 'start', { image: img ? 'data:image/jpeg;base64,' + img.toString('base64') : null, blur: s.blurPx, dim: s.dimPercent });
+      if (!w.isDestroyed()) w.showInactive();
+    });
+    return w;
+  });
+  backdropWins = wins;
+  // give the first frame a moment so the island does not appear before the blur
+  await new Promise(r => setTimeout(r, 220));
+}
+
+function hideBackdrop(instant) {
+  const wins = backdropWins; backdropWins = [];
+  for (const w of wins) {
+    if (w.isDestroyed()) continue;
+    if (instant) { w.destroy(); continue; }
+    ctx.send(w, 'end');
+    setTimeout(() => { if (!w.isDestroyed()) w.destroy(); }, 520);
+  }
+}
+
 /* ---------------- focus break ---------------- */
 async function startFocus() {
   await closeIsland(true);
@@ -351,14 +436,8 @@ async function startFocus() {
 
   const displays = screen.getAllDisplays();
   const primaryId = screen.getPrimaryDisplay().id;
-  let shots = {};
   await new Promise(r => setTimeout(r, 90)); // let the island disappear before we take the picture
-  try {
-    const maxW = Math.max(...displays.map(d => d.size.width)), maxH = Math.max(...displays.map(d => d.size.height));
-    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: maxW, height: maxH } });
-    for (const src of sources) shots[String(src.display_id)] = src.thumbnail.toJPEG(82);
-    if (sources.length === 1 && displays.length === 1) shots[String(displays[0].id)] = sources[0].thumbnail.toJPEG(82);
-  } catch (e) { ctx.log('screen capture failed, using dim overlay', e.message); }
+  const shots = await captureShots();
 
   focusWins = displays.map(d => {
     const w = ctx.createWindow({

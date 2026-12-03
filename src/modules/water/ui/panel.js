@@ -22,8 +22,11 @@ function render() {
   else if (s.today >= s.goal) meta += ' Goal reached.';
   $('meta').textContent = meta;
 
-  const n = Math.max(s.goal, s.today);
-  $('pips').innerHTML = Array.from({ length: Math.min(n, 24) }, (_, i) => PIP.replace('class="pip"', `class="pip${i < s.today ? ' full' : ''}"`)).join('');
+  // One row only, so the buttons below never get pushed out: past 11 drops the rest become "+N".
+  const total = Math.max(s.goal, s.today), CAP = 11;
+  const shown = total > CAP ? CAP - 1 : total, extra = total - shown;
+  $('pips').innerHTML = Array.from({ length: shown }, (_, i) => PIP.replace('class="pip"', `class="pip${i < s.today ? ' full' : ''}"`)).join('')
+    + (extra > 0 ? `<span class="more num">+${extra}</span>` : '');
 
   const st = $('status');
   st.classList.toggle('paused', !!s.pausedUntil);
