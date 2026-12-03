@@ -6,14 +6,33 @@ function begin(d) {
   document.body.classList.toggle('secondary', !d.primary);
   if (d.image) $('shot').src = d.image; else document.body.classList.add('fallback');
   $('tally').textContent = `${d.today} of ${d.goal} glasses today`;
-  const go = () => requestAnimationFrame(() => {
+  const blurred = () => {
     $('shot').style.filter = `blur(${d.blur}px) brightness(${1 - d.dim / 100}) saturate(1.15)`;
     $('shot').style.transform = `scale(${1 + Math.min(0.08, d.blur / 400)})`;
+  };
+  if (d.preBlurred) {
+    // Taking over from the blurred reminder: start already blurred (no animation) so nothing changes on screen,
+    // tell the main process, and wait for 'reveal' to bring the break card in.
+    const pre = () => {
+      $('shot').style.transition = 'none';
+      blurred();
+      $('shot').getBoundingClientRect();
+      $('shot').style.transition = '';
+      window.app.send('water:focusReady');
+    };
+    if (d.image) $('shot').decode().then(pre, pre); else pre();
+    return;
+  }
+  const go = () => requestAnimationFrame(() => { blurred(); reveal(); });
+  if (d.image) $('shot').decode().then(go, go); else go();
+}
+
+function reveal() {
+  requestAnimationFrame(() => {
     $('veil').style.opacity = '1';
     document.body.classList.add('on');
-    if (d.primary) { start = performance.now(); raf = requestAnimationFrame(frame); $('confirm').focus(); }
+    if (data.primary) { start = performance.now(); raf = requestAnimationFrame(frame); $('confirm').focus(); }
   });
-  if (d.image) $('shot').decode().then(go, go); else go();
 }
 
 function frame(t) {
@@ -45,6 +64,7 @@ $('confirm').addEventListener('click', () => {
 });
 
 window.app.on('water:start', begin);
+window.app.on('water:reveal', reveal);
 window.app.on('water:end', () => {
   cancelAnimationFrame(raf);
   $('shot').style.filter = 'blur(0) brightness(1) saturate(1)';

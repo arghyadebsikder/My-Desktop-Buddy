@@ -10,7 +10,7 @@ const ui = f => path.join(__dirname, 'ui', f);
 
 let ctx, s, widget, island, panel, focusWins = [];
 let tick = null, pushTimer = null, nudgeTimer = null, focusGuard = null, toTopTimer = null;
-let islandOpening = false, islandReason = null, backdropWins = [], blockedPolls = 0, lastBlockedAt = 0;
+let islandOpening = false, islandReason = null, backdropWins = [], backdropShots = null, blockedPolls = 0, lastBlockedAt = 0;
 let islandOpenedAt = 0, panelHiddenAt = 0, islandRect = null, islandMousePoll = null, islandIgnoring = null;
 
 const defaults = {
@@ -309,6 +309,12 @@ async function showIsland(reason) {
   }, 1500);
 }
 
+// Hides just the card (the blur stays), used when the break takes over from the reminder.
+function hideIslandOnly() {
+  clearInterval(nudgeTimer); clearInterval(islandMousePoll);
+  if (island && !island.isDestroyed() && island.isVisible()) island.hide();
+}
+
 function closeIsland(instant) {
   clearInterval(nudgeTimer);
   const hadBackdrop = backdropWins.length > 0;
@@ -419,6 +425,7 @@ async function showBackdrop() {
   hideBackdrop(true);
   const t0 = now();
   const shots = await captureShots();
+  backdropShots = shots; // the 10 second break reuses it, so the blur never lets go
   const displays = screen.getAllDisplays();
   const wins = [];
   backdropWins = wins;
@@ -453,7 +460,7 @@ async function showBackdrop() {
 }
 
 function hideBackdrop(instant) {
-  const wins = backdropWins; backdropWins = [];
+  const wins = backdropWins; backdropWins = []; backdropShots = null;
   for (const w of wins) {
     if (w.isDestroyed()) continue;
     if (instant) { w.destroy(); continue; }
@@ -464,14 +471,21 @@ function hideBackdrop(instant) {
 
 /* ---------------- focus break ---------------- */
 async function startFocus() {
-  await closeIsland(true);
+  // When the blurred reminder is up, the break takes over its exact snapshot and blur, so the screen never unblurs in between.
+  const carry = backdropWins.length > 0 && !!backdropShots;
+  if (carry) hideIslandOnly(); else await closeIsland(true);
   hidePanel();
-  if (!s.focusEnabled) { logDrink(); return; }
+  if (!s.focusEnabled) { logDrink(); if (carry) hideBackdrop(false); return; }
 
   const displays = screen.getAllDisplays();
   const primaryId = screen.getPrimaryDisplay().id;
-  await new Promise(r => setTimeout(r, 90)); // let the island disappear before we take the picture
-  const shots = await captureShots();
+  let shots;
+  if (carry) shots = backdropShots;
+  else {
+    await new Promise(r => setTimeout(r, 90)); // let the island disappear before we take the picture
+    shots = await captureShots();
+  }
+  dbg(`break starts (carry blur: ${carry})`);
 
   focusWins = displays.map(d => {
     const w = ctx.createWindow({
@@ -483,21 +497,34 @@ async function startFocus() {
     });
     w.setAlwaysOnTop(true, 'screen-saver');
     w.setBounds(d.bounds);
+    w._primary = d.id === primaryId;
+    w._ready = new Promise(res => { w._resolveReady = res; });
     const img = shots[String(d.id)];
     w.webContents.once('did-finish-load', () => {
       ctx.send(w, 'start', {
-        primary: d.id === primaryId,
+        primary: w._primary, preBlurred: carry,
         image: img ? 'data:image/jpeg;base64,' + img.toString('base64') : null,
         seconds: s.focusSeconds, blur: s.blurPx, dim: s.dimPercent, sound: s.sound,
         today: todayCount(),
         todayTimes: log().filter(e => dayKey(e.t) === dayKey(now())).map(e => e.t), goal: s.goalGlasses, glassMl: s.glassMl,
       });
-      w.show();
-      if (d.id === primaryId) w.focus();
+      if (!carry) { w.show(); if (w._primary) w.focus(); }
     });
     w.on('close', e => { if (focusWins.includes(w) && !w._allowClose) e.preventDefault(); });
     return w;
   });
+  if (carry) {
+    // Each break window loads the same blurred picture and only appears once it is identical to what is on screen.
+    await Promise.race([Promise.all(focusWins.map(w => w._ready)), new Promise(r => setTimeout(r, 1500))]);
+    for (const w of focusWins) {
+      if (w.isDestroyed()) continue;
+      w.setAlwaysOnTop(true, 'screen-saver');
+      w.show();
+      if (w._primary) w.focus();
+      ctx.send(w, 'reveal');
+    }
+    setTimeout(() => hideBackdrop(true), 250);
+  }
   // Block the usual escape hatches during the break; Ctrl+Alt+Del always still works.
   try { globalShortcut.register('Alt+F4', () => {}); } catch {}
   clearInterval(toTopTimer);
@@ -568,6 +595,7 @@ module.exports = {
     ctx.ipc.handle('undoLast', () => undoLast());
     ctx.ipc.on('setWidth', w => widget.setWidth(w));
     ctx.ipc.on('islandRect', r => { islandRect = r; });
+    ctx.ipc.on('focusReady', e => { const w = focusWins.find(x => !x.isDestroyed() && x.webContents === e.sender); if (w && w._resolveReady) w._resolveReady(); });
     ctx.ipc.on('backdropReady', e => { const w = backdropWins.find(x => !x.isDestroyed() && x.webContents === e.sender); if (w && w._resolveReady) w._resolveReady(); });
 
     ctx.tray.addItems(() => {

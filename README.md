@@ -6,6 +6,7 @@ A personal all-in-one helper for Windows 11. It lives on the taskbar (or on the 
 | --- | --- | --- |
 | Water | `src/modules/water` | A drop on the taskbar that drains until your next glass, a Dynamic-Island-style reminder, a frozen and blurred focus break while you drink, a daily goal and a 7-day history. |
 | Claude usage | `src/modules/claude-usage` | Your Claude plan usage and reset times on the taskbar, with a detailed hover popup, charts and reset reminders. |
+| Screen time | `src/modules/screen-time` | How long you really use the PC today (idle, locked and sleeping time never counts), which apps take the time, hour-by-hour, week, month and year charts, break and eye-rest reminders, an optional daily limit and a late-night nudge. |
 | Internet speed | `src/modules/net-speed` | Live download and upload speed on the taskbar, a live chart, data usage by day, month and year (kept for up to 10 years), a monthly data plan tracker, alerts and a speed test. |
 
 ## Folder layout
@@ -15,7 +16,7 @@ My Desktop Buddy\
 ├─ src\                 the source code
 │  ├─ main.js           app entry: single instance, auto-start, core settings, moving data over from Sidekick
 │  ├─ core\             tray, settings window, taskbar and desktop widgets, JSON storage
-│  └─ modules\          one folder per feature (water, claude-usage, net-speed)
+│  └─ modules\          one folder per feature (water, claude-usage, net-speed, screen-time)
 ├─ build\               the installer script (installer.nsi) and make-installer.sh
 ├─ dist\                build output, including My-Desktop-Buddy-Setup-<version>.exe. Not in git.
 ├─ package.json         dependencies and build config
@@ -42,7 +43,7 @@ My Desktop Buddy starts by itself when you sign in to Windows (hidden, straight 
 
 ## Choose your features and where they live
 
-Every module (Water reminder, Claude usage, Internet speed) is a *feature*. In **Settings > General > Features** each one has:
+Every module (Water reminder, Claude usage, Internet speed, Screen time) is a *feature*. In **Settings > General > Features** each one has:
 
 - **An on/off switch.** A feature that's off doesn't run at all: no widget, no reminders, no notifications, no tray items, and its settings tab is hidden. Turning it back on starts it straight away, no restart needed. Your settings and history are kept while it's off.
 - **Taskbar or Desktop.** *Taskbar* puts the widget on the left of the taskbar, like before. *Desktop* turns it into a desktop widget: a small card that sits on your wallpaper.
@@ -56,7 +57,7 @@ Every module (Water reminder, Claude usage, Internet speed) is a *feature*. In *
 
 ## Everyday use
 
-**Tray icon** (right-click): drink now, log a glass, pause water reminders, show or refresh Claude usage, show internet speed, run a speed test, Settings, Restart, Quit.
+**Tray icon** (right-click): drink now, log a glass, pause water reminders, show or refresh Claude usage, show screen time, pause screen time, show internet speed, run a speed test, Settings, Restart, Quit.
 
 **Water**
 - **Taskbar drop**: shows minutes until the next reminder and glasses today. Click it for today's panel (log a glass, remind me now, week chart, settings).
@@ -69,6 +70,15 @@ Every module (Water reminder, Claude usage, Internet speed) is a *feature*. In *
 - **Popup**: hover the widget to peek, click to keep it open, Esc to close. It shows a two-ring dial (used vs. time passed in the window), a pace line ("you'll hit the limit around 3:40 PM"), weekly limits for all models, Sonnet and Opus, extra usage spend, three charts (limit history, Claude Code tokens per hour and per day), and the Claude Code sessions running right now. Double-click a session to open its folder.
 - **Reminders**: Windows notifications when the 5-hour or weekly limit resets, and at 80% and 95% of a limit.
 - Right-click the widget to jump to its settings.
+
+**Screen time**
+- **Widget**: today's screen time (turns red once you pass your daily limit, if you set one) with a small bar underneath for the time since your last break, or for progress toward the daily limit. The dot on the monitor icon is green while you're being counted and grey when you're away, locked or asleep.
+- **Popup**: hover the widget to peek, click to keep it open, Esc to close. Day, Week, Month and Year tabs with arrows to go back in time:
+  - **Day**: the big total, how it compares with yesterday at the same time and your 7-day average, meters for the daily limit and the time since your last break, your longest stretch, how many stretches you had and when you started, an hour-by-hour chart, the apps that took the time (with their icons) and a few plain-language tips and trends.
+  - **Week / Month / Year**: a bar chart per day (per month for the year) with your average line and daily limit line (days over the limit turn red), total, daily average with the change against the previous period, busiest and quietest day, how many days stayed within the limit, and the apps for the period. Click a bar to open that day.
+- **Counting**: time counts only while you use the PC. After 5 minutes (adjustable) without a key press or mouse move you count as away, a locked or sleeping PC never counts, and a video or fullscreen app keeps counting for up to 90 minutes without input. Only the program name (like `chrome.exe`) is saved, never window titles, sites or what you type.
+- **Reminders** (Windows notifications): a break reminder after 60 minutes without a 5-minute break (then again every 15 minutes), an optional 20-20-20 eye rest every 20 minutes, an optional daily limit with a warning at 80% and again at 100%, and an optional "still up late" nudge after a time you choose.
+- **Pause**: the pause button in the popup, or the tray menu (30 minutes, 1 hour, 2 hours or until you resume).
 
 **Internet speed**
 - **Widget**: download (↓) and upload (↑) speed, updated every second, with a faint mini graph of the last 40 readings behind the numbers. Speeds below 1 KB/s are dimmed so you can tell at a glance when nothing is moving.
@@ -86,9 +96,10 @@ Open Settings from the tray icon, or by starting My Desktop Buddy again (Start m
 - **General**: which features are on and whether each one lives on the taskbar or the desktop, auto-start, locking and resetting desktop widget positions, widget colors (match the taskbar, dark or light), distance from the left edge, space between widgets, taskbar position (auto, top or bottom) and height, keep widgets above the taskbar, hide widgets in fullscreen apps and games.
 - **Water reminder**: reminder interval, snooze lengths, button text, nudges, drip sound, focus break (on/off, wait time, blur, dim), daily goal and glass size, active hours, hold reminders while you're away or in a fullscreen app, secret tap count, a test button and "undo last glass".
 - **Claude usage**: data source, claude.ai sign-in or session key, Claude Code folder, refresh interval, what the widget shows, reset reminders and warning levels, and a link to the official usage page.
+- **Screen time**: how long of being away stops the count, fullscreen counting, when the day starts (midnight, or later if you work past midnight), recording and ignoring apps, what the widget's small bar shows, break and eye-rest reminders, the daily limit, the late-night nudge, week start, how long to keep history (1 to 10 years), pause, export to CSV and delete history.
 - **Internet speed**: which network adapter to measure (Automatic, all adapters including VPN, or one adapter you pick), units (bytes or bits, 1000 or 1024, automatic or fixed KB/MB/GB, decimal places), how often it updates (every 0.5 to 5 seconds) and how much it smooths the numbers, the widget's layout (download above upload, side by side, download only, upload only or combined), labels, colors for download and upload, mini graph, text size and dim level, a monthly data limit with billing day and warning level, usage alerts, the first day of the week, how many years of history to keep (1 to 10), export to CSV, delete history, and a speed test button.
 
-Your settings and history are saved in `%APPDATA%\My Desktop Buddy\settings.json` and `state.json`, and internet usage in `net-usage.json` (with a daily backup, `net-usage.json.bak`). None of it is in this folder, so updating or moving the app keeps them.
+Your settings and history are saved in `%APPDATA%\My Desktop Buddy\settings.json` and `state.json`, and internet usage in `net-usage.json` (with a daily backup, `net-usage.json.bak`), and screen time in `screen-time.json` (with a daily backup too). None of it is in this folder, so updating or moving the app keeps them.
 
 ## How the internet speed is measured
 

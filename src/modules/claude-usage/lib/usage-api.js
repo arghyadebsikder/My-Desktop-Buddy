@@ -114,23 +114,26 @@ function planFromOrg(org) {
 }
 
 /**
- * @param {Electron.Session} ses  session that holds the claude.ai cookies
+ * @param {(path:string)=>Promise<{status:number, retryAfter:string|null, contentType:string, body:string}>} pageFetch
+ *   same-origin fetch run inside a real claude.ai page (so cookies and Cloudflare behave like a browser)
  * @param {string|null} cachedOrgId
  */
-async function fetchWebUsage(ses, cachedOrgId) {
+async function fetchWebUsage(pageFetch, cachedOrgId) {
   const get = async (p) => {
-    const res = await ses.fetch(WEB_BASE + p, {
-      method: 'GET',
-      headers: { Accept: 'application/json', 'anthropic-client-platform': 'web_claude_ai' },
-      credentials: 'include',
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!res.ok) {
-      const msg = res.status === 401 || res.status === 403 ? 'claude.ai sign-in needed' :
-        res.status === 429 ? 'Rate limited by claude.ai, backing off' : `claude.ai request failed (${res.status})`;
-      throw new HttpError(res.status, msg, retryAfter(res));
+    const r = await pageFetch(p);
+    if (r.status >= 200 && r.status < 300) {
+      try { return JSON.parse(r.body); } catch { throw new HttpError(502, 'claude.ai sent something unexpected'); }
     }
-    return res.json();
+    const html = /html/i.test(r.contentType || '') || /^\s*</.test(r.body || '');
+    if ((r.status === 403 || r.status === 503) && html) {
+      const e = new HttpError(r.status, 'claude.ai wants a quick security check. Open Sign in and complete it once.');
+      e.challenge = true;
+      throw e;
+    }
+    const msg = r.status === 401 || r.status === 403 ? 'claude.ai sign-in needed' :
+      r.status === 429 ? 'Rate limited by claude.ai, backing off' : `claude.ai request failed (${r.status})`;
+    const ra = r.retryAfter ? (Number(r.retryAfter) * 1000 || null) : null;
+    throw new HttpError(r.status, msg, ra);
   };
   let orgId = cachedOrgId;
   let plan = null;

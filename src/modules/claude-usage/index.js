@@ -5,6 +5,7 @@
 // are running right now. Reminds you when a limit resets.
 
 const path = require('path');
+const fs = require('fs');
 const { BrowserWindow, Notification, screen, session, shell } = require('electron');
 const { readCredentials } = require('./lib/credentials');
 const { fetchOAuthUsage, fetchWebUsage } = require('./lib/usage-api');
@@ -70,6 +71,10 @@ const settingsSchema = [
   { key: 'warnAt', label: 'First warning at (%)', type: 'number', min: 10, max: 100, step: 5, showIf: { alertThresholds: true } },
   { key: 'critAt', label: 'Second warning at (%)', type: 'number', min: 10, max: 100, step: 1, showIf: { alertThresholds: true } },
   { type: 'action', label: 'Official usage page', button: 'Open claude.ai', action: 'openUsagePage' },
+
+  { type: 'section', label: 'Troubleshooting' },
+  { type: 'action', label: 'Check what is working', button: 'Run check', action: 'diagnose', help: 'Tells you whether the Claude Code login, the claude.ai sign-in and the local logs were found. No passwords or tokens are shown or saved.' },
+  { type: 'action', label: 'Log file', button: 'Show log', action: 'showLog' },
 ];
 
 let ctx = null;
@@ -85,6 +90,9 @@ let resetTimers = [];
 let signInWin = null;
 let disposed = false;
 let lastBlurHide = 0;
+let lastClickAt = 0;
+let watchTimer = null;
+let hoverLogged = 0;
 
 const logs = new LocalLogs();
 const live = {
@@ -97,11 +105,25 @@ function store() { return ctx.state.get() || {}; }
 function saveStore(patch) { ctx.state.set(patch); }
 function log(...a) { try { ctx.log(`[${ID}]`, ...a); } catch { /* ignore */ } }
 
+let keeperOn = false;
 function webSession() {
   const ses = session.fromPartition(PARTITION);
-  // Look like a normal Chrome so claude.ai does not treat us as a bot.
-  const ua = ses.getUserAgent().replace(/\s?Electron\/\S+/i, '').replace(/\s?[\w-]+-desktop-app\/\S+/i, '');
+  // Look like a normal Chrome so claude.ai and Google sign-in do not treat us as an embedded app.
+  const ua = ses.getUserAgent().replace(/\s?Electron\/\S+/i, '').replace(/\s?my-desktop-buddy\/\S+/i, '').replace(/\s?sidekick\/\S+/i, '');
   ses.setUserAgent(ua);
+  if (!keeperOn) {
+    keeperOn = true;
+    // claude.ai can hand out login cookies without an expiry date. Those are dropped when the app
+    // closes, which is why the sign-in used to vanish after every restart. Give them a 30 day life.
+    ses.cookies.on('changed', (_e, c, _cause, removed) => {
+      if (removed || !c.session || !/(^|\.)claude\.ai$/.test(c.domain || '')) return;
+      ses.cookies.set({
+        url: 'https://claude.ai', name: c.name, value: c.value, domain: c.domain, path: c.path || '/',
+        secure: !!c.secure, httpOnly: !!c.httpOnly, sameSite: c.sameSite || 'unspecified',
+        expirationDate: Math.floor(Date.now() / 1000) + 30 * 86400,
+      }).then(() => ses.cookies.flushStore()).catch(() => {});
+    });
+  }
   return ses;
 }
 
@@ -110,6 +132,59 @@ async function hasWebLogin(ses) {
     const c = await ses.cookies.get({ url: 'https://claude.ai', name: 'sessionKey' });
     return c.length > 0;
   } catch { return false; }
+}
+
+// ---- diagnostics (never contains tokens or cookie values)
+const diag = [];
+function note(msg) {
+  const line = `${new Date().toISOString()} ${msg}`;
+  diag.push(line);
+  if (diag.length > 60) diag.shift();
+  try { fs.appendFileSync(logFile(), line + '\n'); } catch { /* ignore */ }
+  log(msg);
+}
+function logFile() { return path.join(ctx.paths.userData, 'claude-usage.log'); }
+function trimLog() {
+  try {
+    const f = logFile();
+    if (fs.existsSync(f) && fs.statSync(f).size > 200_000) {
+      const t = fs.readFileSync(f, 'utf8').split('\n').slice(-300).join('\n');
+      fs.writeFileSync(f, t);
+    }
+  } catch { /* ignore */ }
+}
+
+// ---- same-origin fetch run inside a hidden real claude.ai page
+let probeWin = null;
+let probeReady = null;
+function getProbe() {
+  if (probeWin && !probeWin.isDestroyed() && probeReady) return probeReady.then(() => probeWin);
+  webSession();
+  probeWin = new BrowserWindow({
+    show: false, width: 900, height: 700, skipTaskbar: true, focusable: false,
+    webPreferences: { partition: PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
+  });
+  probeWin.on('closed', () => { probeWin = null; probeReady = null; });
+  probeReady = probeWin.loadURL('https://claude.ai/robots.txt').catch((e) => {
+    note(`claude.ai page did not load: ${e && e.message}`);
+    try { probeWin.destroy(); } catch { /* ignore */ }
+    probeWin = null; probeReady = null;
+    throw new Error('Could not reach claude.ai. Check your internet connection.');
+  });
+  return probeReady.then(() => probeWin);
+}
+
+async function pageFetch(p) {
+  const win = await getProbe();
+  const code = `(async () => {
+    const r = await fetch(${JSON.stringify(p)}, { credentials: 'include', headers: { Accept: 'application/json' } });
+    const body = await r.text();
+    return { status: r.status, retryAfter: r.headers.get('retry-after'), contentType: r.headers.get('content-type') || '', body: body.slice(0, 400000) };
+  })()`;
+  return Promise.race([
+    win.webContents.executeJavaScript(code, true),
+    new Promise((_, rej) => setTimeout(() => rej(new Error('claude.ai did not answer in time')), 20_000)),
+  ]);
 }
 
 async function applySessionKey(key) {
@@ -141,15 +216,20 @@ async function refreshLive(force = false) {
     // A) Claude Code login
     if (s.source === 'auto' || s.source === 'claude-code') {
       const creds = readCredentials(s.claudeDir);
-      if (!creds) hints.push('No Claude Code login found on this PC.');
-      else if (creds.expired) hints.push('Claude Code login has expired. Run Claude Code once and it will renew itself.');
+      if (!creds) { hints.push('No Claude Code login found on this PC.'); note('claude-code: no credentials file found'); }
+      else if (creds.expired) {
+        hints.push('Claude Code login has expired. It renews itself the next time you use Claude Code.');
+        note(`claude-code: login expired ${Math.round((Date.now() - creds.expiresAt) / 60000)} min ago`);
+      }
       else {
         try {
           const limits = await fetchOAuthUsage(creds.accessToken);
+          note('claude-code: limits fetched');
           return success(limits, creds.plan, 'claude-code');
         } catch (e) {
+          note(`claude-code: failed (${e.status || e.name}) ${e.message}`);
           if (e.status === 429) return rateLimited(e);
-          hints.push(e.status === 401 ? 'Claude Code login was rejected. Run Claude Code once to renew it.' : e.message);
+          hints.push(e.status === 401 ? 'Claude Code login was rejected. Use Claude Code once to renew it.' : e.message);
         }
       }
     }
@@ -157,18 +237,19 @@ async function refreshLive(force = false) {
     if (s.source === 'auto' || s.source === 'claude-web') {
       const ses = webSession();
       if (!(await hasWebLogin(ses))) {
-        if (s.source === 'claude-web' || !hints.length || hints[0].startsWith('No Claude Code')) {
-          hints.push('Sign in to claude.ai from Settings to see live limits.');
-        }
+        note('claude-web: no sign-in saved');
+        hints.push('Sign in to claude.ai to see live limits.');
       } else {
         try {
-          const r = await fetchWebUsage(ses, live.orgId);
+          const r = await fetchWebUsage(pageFetch, live.orgId);
           live.orgId = r.orgId;
+          note('claude-web: limits fetched');
           return success(r.usage, r.plan || live.plan, 'claude-web');
         } catch (e) {
+          note(`claude-web: failed (${e.status || e.name}) ${e.message}`);
           if (e.status === 429) return rateLimited(e);
           if (e.status === 404) live.orgId = null;
-          hints.push(e.status === 401 || e.status === 403 ? 'claude.ai sign-in expired. Sign in again from Settings.' : e.message);
+          hints.push(e.challenge ? e.message : e.status === 401 || e.status === 403 ? 'Your claude.ai sign-in has expired. Sign in again.' : e.message);
         }
       }
     }
@@ -382,6 +463,34 @@ function hidePopup() {
   stopHoverPoll();
 }
 
+function onWidgetClick() {
+  if (Date.now() - lastClickAt < 350) return; // DOM and native clicks for the same press
+  lastClickAt = Date.now();
+  if (Date.now() - lastBlurHide < 400) return; // this click is what closed it
+  if (popup && !popup.isDestroyed() && popup.isVisible() && pinned) hidePopup();
+  else showPopup(true);
+}
+
+// Our own cursor watcher. Core also reports hover, but this keeps the popup working even if that
+// path misses (for example right after the taskbar redraws). Opening is idempotent.
+function startWidgetWatch() {
+  clearInterval(watchTimer);
+  let was = false;
+  watchTimer = setInterval(() => {
+    try {
+      if (disposed || !widget || !widget.win || widget.win.isDestroyed()) return;
+      const b = widget.bounds();
+      if (!b) return;
+      const p = screen.getCursorScreenPoint();
+      const on = widget.win.isVisible() && p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+      if (on === was) return;
+      was = on;
+      clearTimeout(showTimer);
+      if (on && !(popup && !popup.isDestroyed() && popup.isVisible())) showTimer = setTimeout(() => showPopup(false), 220);
+    } catch { /* ignore */ }
+  }, 100);
+}
+
 function inside(p, r, pad = 0) {
   return p.x >= r.x - pad && p.x <= r.x + r.width + pad && p.y >= r.y - pad && p.y <= r.y + r.height + pad;
 }
@@ -431,6 +540,8 @@ function openSignIn() {
       live.orgId = null;
       setTimeout(() => {
         if (signInWin && !signInWin.isDestroyed()) signInWin.close();
+        ses.cookies.flushStore().catch(() => {});
+        note('claude-web: signed in');
         refreshLive(true);
       }, 2500);
     }
@@ -472,10 +583,14 @@ async function init(c) {
   // Core polls the cursor (the Windows taskbar can swallow DOM hover events).
   if (typeof widget.onHover === 'function') {
     widget.onHover((on) => {
+      if (hoverLogged < 3) { hoverLogged++; note(`hover from core: ${on}`); }
       clearTimeout(showTimer);
       if (on) showTimer = setTimeout(() => showPopup(false), 220);
     });
   }
+  // Core also reports clicks even when the taskbar swallows them. Core de-duplicates DOM + native clicks.
+  if (typeof widget.onClick === 'function') widget.onClick(() => onWidgetClick());
+  startWidgetWatch();
   // Dragging a desktop widget or moving it between taskbar and desktop closes the popup.
   const closeForMove = () => { clearTimeout(showTimer); hidePopup(); };
   if (typeof widget.onDrag === 'function') widget.onDrag(closeForMove);
@@ -487,6 +602,22 @@ async function init(c) {
   ipc.handle('refreshNow', async () => { await refreshLive(true); scanLocal(); push(); return live.error ? live.error : live.hint ? live.hint : 'Limits updated'; });
   ipc.handle('signIn', () => { openSignIn(); return 'Sign in in the window that opened'; });
   ipc.handle('signOut', async () => { await signOut(); return 'Signed out of claude.ai'; });
+  ipc.handle('diagnose', async () => {
+    const s = S();
+    const bits = [];
+    const creds = readCredentials(s.claudeDir);
+    bits.push(!creds ? 'Claude Code login: not found' : creds.expired ? `Claude Code login: expired ${Math.round((Date.now() - creds.expiresAt) / 3600000)}h ago (renews when you use Claude Code)` : `Claude Code login: OK${creds.plan ? ' (' + creds.plan + ')' : ''}`);
+    bits.push(`claude.ai sign-in: ${(await hasWebLogin(webSession())) ? 'saved' : 'not signed in'}`);
+    scanLocal();
+    const l = logs.summary(s.activeMinutes);
+    bits.push(`Claude Code logs: ${l.available ? l.sessions.length + ' recent sessions' : 'folder not found'}`);
+    await refreshLive(true);
+    bits.push(live.limits ? `Live limits: OK via ${live.source}` : `Live limits: ${live.error || live.hint || 'not available'}`);
+    note('check: ' + bits.join(' | '));
+    push();
+    return bits.join('. ');
+  });
+  ipc.handle('showLog', () => { try { shell.showItemInFolder(logFile()); } catch { /* ignore */ } return 'Opened the folder'; });
   ipc.handle('openUsagePage', () => { shell.openExternal('https://claude.ai/settings/usage'); return 'Opened in your browser'; });
   ipc.handle('openSettings', () => { hidePopup(); ctx.openSettings(ID); });
   ipc.handle('openFolder', (p) => { if (typeof p === 'string' && p && logs.sessions && [...logs.sessions.values()].some((s) => s.cwd === p)) shell.openPath(p); });
@@ -498,11 +629,7 @@ async function init(c) {
       clearTimeout(showTimer);
     }
   });
-  ipc.on('click', () => {
-    if (Date.now() - lastBlurHide < 400) return; // this click is what closed it
-    if (popup && !popup.isDestroyed() && popup.isVisible() && pinned) hidePopup();
-    else showPopup(true);
-  });
+  ipc.on('click', () => onWidgetClick());
   ipc.on('pin', (on) => { pinned = !!on; if (pinned && popup) popup.focus(); });
   ipc.on('close', () => hidePopup());
   ipc.on('resize', (h) => placePopup(h));
@@ -523,6 +650,8 @@ async function init(c) {
     ]);
   } catch { /* tray optional */ }
 
+  trimLog();
+  note('module started');
   scanLocal();
   push();
   refreshLive(true);
@@ -532,16 +661,18 @@ async function init(c) {
 
 function dispose() {
   disposed = true;
-  for (const t of [pollTimer, localTimer]) clearInterval(t);
+  for (const t of [pollTimer, localTimer, watchTimer]) clearInterval(t);
   for (const t of resetTimers) clearTimeout(t);
   clearTimeout(showTimer);
   stopHoverPoll();
   if (popup && !popup.isDestroyed()) popup.destroy();
   if (signInWin && !signInWin.isDestroyed()) signInWin.destroy();
-  popup = null;
+  if (probeWin && !probeWin.isDestroyed()) probeWin.destroy();
+  popup = null; probeWin = null; probeReady = null;
 }
 
 module.exports = {
   id: ID, name: 'Claude usage', order: 20, defaults, settingsSchema, init, dispose,
   description: 'Your 5-hour and weekly Claude limits with reset countdowns, charts of your usage, and a reminder when a limit resets.',
 };
+
