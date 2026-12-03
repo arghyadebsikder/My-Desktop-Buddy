@@ -1,0 +1,83 @@
+<!doctype html>
+<html data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
+<title>Claude usage</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<div class="card" id="card">
+  <header class="hdr">
+    <div class="ttl">
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l1.9 6.1 6.1-1.6-4.3 4.6 4.3 4.6-6.1-1.6L12 21.5l-1.9-6.9-6.1 1.6 4.3-4.6L4 7l6.1 1.6z"/></svg>
+      <span>Claude usage</span>
+      <span class="badge" id="plan" hidden></span>
+    </div>
+    <div class="acts">
+      <button class="ib" id="btnRefresh" title="Refresh now" aria-label="Refresh now">
+        <svg viewBox="0 0 20 20"><path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6M16.5 3.5v3.6h-3.6"/></svg>
+      </button>
+      <button class="ib" id="btnPin" title="Keep open" aria-label="Keep open">
+        <svg viewBox="0 0 20 20"><path d="M12.5 2.8l4.7 4.7-2.3.8-3 3 .3 3.7-1.2 1.2-3.1-3.1-4 4-.6-.6 4-4-3.1-3.1 1.2-1.2 3.7.3 3-3z"/></svg>
+      </button>
+      <button class="ib" id="btnSettings" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.1M10 15.4v2.1M17.5 10h-2.1M4.6 10H2.5M15.3 4.7l-1.5 1.5M6.2 13.8l-1.5 1.5M15.3 15.3l-1.5-1.5M6.2 6.2L4.7 4.7"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="notice" id="notice" hidden>
+    <div class="n-text" id="noticeText"></div>
+    <div class="n-acts" id="noticeActs"></div>
+  </div>
+
+  <section class="hero" id="hero">
+    <div class="dial">
+      <svg viewBox="0 0 80 80" aria-hidden="true">
+        <circle class="t1" cx="40" cy="40" r="34"/>
+        <circle class="a1" id="dialUse" cx="40" cy="40" r="34" pathLength="100" stroke-dasharray="0 100"/>
+        <circle class="t2" cx="40" cy="40" r="26"/>
+        <circle class="a2" id="dialTime" cx="40" cy="40" r="26" pathLength="100" stroke-dasharray="0 100"/>
+      </svg>
+      <div class="dial-c"><b id="heroPct">–</b><small id="heroPctUnit">%</small></div>
+    </div>
+    <div class="hero-t">
+      <div class="eyebrow" id="heroLabel">5-hour session</div>
+      <div class="big" id="heroBig">Loading…</div>
+      <div class="sub" id="heroSub"></div>
+      <div class="pace" id="heroPace"></div>
+    </div>
+  </section>
+  <div class="dial-key" id="dialKey"><span><i class="k1"></i>used</span><span><i class="k2"></i>time passed in this window</span></div>
+
+  <section class="limits" id="limits"></section>
+
+  <section class="chart">
+    <div class="tabs" role="tablist">
+      <button class="tab" data-tab="history" role="tab">Limit history</button>
+      <button class="tab" data-tab="hours" role="tab">Tokens · 24h</button>
+      <button class="tab" data-tab="days" role="tab">Tokens · 7 days</button>
+    </div>
+    <div class="chart-body" id="chartBody">
+      <svg id="chart" width="360" height="132"></svg>
+      <div class="tip" id="tip" hidden></div>
+      <div class="chart-empty" id="chartEmpty" hidden></div>
+    </div>
+    <div class="legend" id="legend"></div>
+  </section>
+
+  <section class="sess">
+    <div class="sec-h"><span>Claude Code right now</span><span class="pill" id="runCount" hidden></span></div>
+    <ul id="sessions" class="sess-list"></ul>
+  </section>
+
+  <footer class="ftr">
+    <span id="src"></span>
+    <span id="today"></span>
+  </footer>
+</div>
+<script src="common.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

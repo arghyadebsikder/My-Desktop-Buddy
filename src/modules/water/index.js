@@ -1,0 +1,399 @@
+// Water reminder: a taskbar drop that drains until it's time to drink, a Dynamic-Island-style
+// nudge on the left of the taskbar, and a short frozen + blurred focus break while you drink.
+const { screen, desktopCapturer, powerMonitor, globalShortcut } = require('electron');
+const path = require('path');
+
+const MIN = 60_000;
+const DAY_KEEP = 90; // days of history to keep
+const ui = f => path.join(__dirname, 'ui', f);
+
+let ctx, s, widget, island, panel, focusWins = [];
+let tick = null, nudgeTimer = null, focusGuard = null, toTopTimer = null;
+let islandOpenedAt = 0, panelHiddenAt = 0;
+
+const defaults = {
+  enabled: true,
+  intervalMinutes: 60,
+  snoozeShort: 5,
+  snoozeLong: 10,
+  drinkLabel: "I'll drink, like a good boy",
+  focusEnabled: true,
+  focusSeconds: 10,
+  blurPx: 22,
+  dimPercent: 30,
+  goalGlasses: 8,
+  glassMl: 250,
+  activeHours: false,
+  activeStart: '08:00',
+  activeEnd: '23:30',
+  waitWhenAway: true,
+  awayMinutes: 5,
+  waitInFullscreen: false,
+  nudgeMinutes: 3,
+  sound: true,
+  secretTaps: 10,
+  islandWidth: 400,
+  showCountdown: true,
+};
+
+const settingsSchema = [
+  { type: 'section', label: 'Reminders' },
+  { key: 'enabled', type: 'boolean', label: 'Remind me to drink water' },
+  { key: 'intervalMinutes', type: 'number', label: 'Remind me again after I drink', min: 5, max: 480, step: 5, unit: 'min' },
+  { key: 'snoozeShort', type: 'number', label: 'First snooze button', min: 1, max: 120, unit: 'min' },
+  { key: 'snoozeLong', type: 'number', label: 'Second snooze button', min: 1, max: 240, unit: 'min' },
+  { key: 'drinkLabel', type: 'text', label: 'Drink button text' },
+  { key: 'nudgeMinutes', type: 'number', label: 'Nudge me again if I ignore the reminder', min: 0, max: 60, unit: 'min', help: '0 means never. The reminder stays on screen until you answer it.' },
+  { key: 'sound', type: 'boolean', label: 'Play a soft drip sound' },
+
+  { type: 'section', label: 'Focus break' },
+  { key: 'focusEnabled', type: 'boolean', label: 'Freeze and blur the screen while I drink' },
+  { key: 'focusSeconds', type: 'number', label: 'Wait before "I have drunk water" unlocks', min: 3, max: 120, unit: 'sec' },
+  { key: 'blurPx', type: 'number', label: 'Blur strength', min: 0, max: 60, unit: 'px' },
+  { key: 'dimPercent', type: 'number', label: 'Darken the screen', min: 0, max: 90, step: 5, unit: '%' },
+
+  { type: 'section', label: 'Daily goal' },
+  { key: 'goalGlasses', type: 'number', label: 'Glasses per day', min: 1, max: 30 },
+  { key: 'glassMl', type: 'number', label: 'One glass is', min: 50, max: 1500, step: 50, unit: 'ml' },
+
+  { type: 'section', label: 'Smart timing' },
+  { key: 'activeHours', type: 'boolean', label: 'Only remind me during set hours' },
+  { key: 'activeStart', type: 'time', label: 'From', showIf: { activeHours: true } },
+  { key: 'activeEnd', type: 'time', label: 'Until', showIf: { activeHours: true } },
+  { key: 'waitWhenAway', type: 'boolean', label: 'Hold reminders while I am away from the PC', help: 'Shows the reminder when you come back instead of while nobody is there.' },
+  { key: 'awayMinutes', type: 'number', label: 'Count me as away after', min: 1, max: 60, unit: 'min', showIf: { waitWhenAway: true } },
+  { key: 'waitInFullscreen', type: 'boolean', label: 'Hold reminders while a fullscreen app or game is running' },
+
+  { type: 'section', label: 'Extras' },
+  { key: 'secretTaps', type: 'number', label: 'Taps on empty space that open the pause menu', min: 3, max: 20 },
+  { key: 'showCountdown', type: 'boolean', label: 'Show minutes left on the taskbar' },
+  { type: 'action', label: 'Try the reminder now', button: 'Show reminder', action: 'testReminder' },
+  { type: 'action', label: 'Remove the last glass you logged', button: 'Undo last glass', action: 'undoLast' },
+];
+
+/* ---------------- state ---------------- */
+const st = () => ctx.state.get();
+const now = () => Date.now();
+const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+function log() { return st().log || []; }
+function todayCount() { const k = dayKey(now()); return log().filter(e => dayKey(e.t) === k).length; }
+function history(days = 7) {
+  const out = [];
+  const L = log();
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - i);
+    const k = dayKey(d.getTime());
+    out.push({ day: k, label: d.toLocaleDateString(undefined, { weekday: 'short' }), count: L.filter(e => dayKey(e.t) === k).length });
+  }
+  return out;
+}
+function streak() {
+  const goal = s.goalGlasses;
+  let n = 0;
+  const L = log();
+  const d = new Date(); d.setHours(12, 0, 0, 0);
+  // today counts only if already reached
+  const countOn = date => L.filter(e => dayKey(e.t) === dayKey(date.getTime())).length;
+  if (countOn(d) >= goal) n++;
+  for (;;) { d.setDate(d.getDate() - 1); if (countOn(d) >= goal) n++; else break; if (n > 400) break; }
+  return n;
+}
+
+function snapshot() {
+  const S = st();
+  const t = now();
+  const paused = S.pausedUntil && S.pausedUntil > t;
+  return {
+    now: t,
+    enabled: s.enabled,
+    nextAt: S.nextAt,
+    nextFrom: S.nextFrom || (S.nextAt - s.intervalMinutes * MIN),
+    lastDrinkAt: S.lastDrinkAt || null,
+    intervalMs: s.intervalMinutes * MIN,
+    pausedUntil: paused ? S.pausedUntil : null,
+    snoozed: !!S.snoozed,
+    due: !paused && s.enabled && S.nextAt <= t,
+    today: todayCount(),
+    goal: s.goalGlasses,
+    glassMl: s.glassMl,
+    history: history(7),
+    streak: streak(),
+    quiet: s.activeHours && !inActiveHours(t),
+    settings: { ...s },
+  };
+}
+
+function push() {
+  const snap = snapshot();
+  ctx.broadcast('state', snap);
+  return snap;
+}
+
+function setNext(ms, extra = {}) { ctx.state.set({ nextAt: ms, nextFrom: now(), ...extra }); push(); }
+
+function logDrink() {
+  const t = now();
+  const L = log().filter(e => e.t > t - DAY_KEEP * 24 * 60 * MIN);
+  L.push({ t, ml: s.glassMl });
+  ctx.state.set({ log: L, lastDrinkAt: t, nextAt: t + s.intervalMinutes * MIN, nextFrom: t, snoozed: false });
+  push();
+}
+
+function undoLast() {
+  const L = log().slice();
+  if (!L.length) return 'Nothing to undo';
+  L.pop();
+  const last = L[L.length - 1];
+  ctx.state.set({ log: L, lastDrinkAt: last ? last.t : null });
+  push();
+  return 'Removed the last glass';
+}
+
+function pause(minutes) {
+  const until = now() + Math.max(1, Number(minutes) || 30) * MIN;
+  ctx.state.set({ pausedUntil: until });
+  closeIsland();
+  push();
+}
+function resume() {
+  ctx.state.set({ pausedUntil: null });
+  push();
+}
+
+/* ---------------- timing rules ---------------- */
+function parseHM(v) { const [h, m] = String(v || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); }
+function inActiveHours(t) {
+  if (!s.activeHours) return true;
+  const d = new Date(t); const mins = d.getHours() * 60 + d.getMinutes();
+  const a = parseHM(s.activeStart), b = parseHM(s.activeEnd);
+  return a <= b ? mins >= a && mins < b : mins >= a || mins < b; // supports overnight ranges
+}
+function userAway() {
+  if (!s.waitWhenAway) return false;
+  try {
+    const state = powerMonitor.getSystemIdleState(s.awayMinutes * 60);
+    return state === 'idle' || state === 'locked';
+  } catch { return false; }
+}
+
+function check() {
+  const S = st();
+  const t = now();
+  if (S.pausedUntil && S.pausedUntil <= t) { ctx.state.set({ pausedUntil: null }); push(); }
+  if (!s.enabled || (S.pausedUntil && S.pausedUntil > t)) return;
+  if (focusWins.length || (island && island.isVisible())) return;
+  if (!S.nextAt || S.nextAt > t) return;
+  if (!inActiveHours(t)) return;
+  if (userAway()) return;
+  if (s.waitInFullscreen && ctx.taskbar.isBusy()) return;
+  showIsland('due');
+}
+
+/* ---------------- windows ---------------- */
+function islandBounds() {
+  const r = ctx.taskbar.getRect();
+  const wb = (widget && widget.bounds()) || { x: r.x + 12, y: r.y, width: 110, height: r.height };
+  const width = Math.max(320, Math.min(560, s.islandWidth || 400)) + 40; // + shadow room
+  const height = 260;
+  const y = r.edge === 'top' ? r.y + 4 : r.y - height + r.height - 4;
+  return { x: Math.max(r.x, wb.x - 20), y, width, height, edge: r.edge, pill: { x: 20, width: wb.width, height: Math.min(40, r.height - 8) } };
+}
+
+function ensureIsland() {
+  if (island && !island.isDestroyed()) return island;
+  island = ctx.createWindow({
+    html: ui('island.html'),
+    frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
+    fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, focusable: true, show: false,
+  });
+  island.setAlwaysOnTop(true, 'screen-saver');
+  island.on('closed', () => { island = null; });
+  return island;
+}
+
+function showIsland(reason) {
+  push();
+  const w = ensureIsland();
+  const b = islandBounds();
+  w.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
+  const open = () => {
+    ctx.send(w, 'open', { reason, edge: b.edge, pill: b.pill, snap: snapshot() });
+    w.showInactive();
+    w.setAlwaysOnTop(true, 'screen-saver');
+    w.moveTop();
+  };
+  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', open); else open();
+  islandOpenedAt = now();
+  clearInterval(nudgeTimer);
+  nudgeTimer = setInterval(() => {
+    if (!island || !island.isVisible()) return clearInterval(nudgeTimer);
+    island.setAlwaysOnTop(true, 'screen-saver'); island.moveTop();
+    if (s.nudgeMinutes > 0 && now() - islandOpenedAt >= s.nudgeMinutes * MIN) {
+      islandOpenedAt = now();
+      ctx.send(island, 'nudge');
+    }
+  }, 1500);
+}
+
+function closeIsland(instant) {
+  clearInterval(nudgeTimer);
+  if (!island || island.isDestroyed() || !island.isVisible()) return Promise.resolve();
+  if (instant) { island.hide(); return Promise.resolve(); }
+  ctx.send(island, 'close');
+  return new Promise(res => setTimeout(() => { if (island && !island.isDestroyed()) island.hide(); res(); }, 420));
+}
+
+function togglePanel() {
+  if (panel && !panel.isDestroyed() && panel.isVisible()) { panel.hide(); return; }
+  if (now() - panelHiddenAt < 300) return; // the click that blurred the panel should just close it
+  if (!panel || panel.isDestroyed()) {
+    panel = ctx.createWindow({
+      html: ui('panel.html'),
+      width: 360, height: 400, frame: false, transparent: true, resizable: false, movable: false,
+      minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true,
+      hasShadow: false, show: false,
+    });
+    panel.setAlwaysOnTop(true, 'screen-saver');
+    panel.on('blur', () => { setTimeout(() => { if (panel && !panel.isDestroyed() && !panel.isFocused()) { panel.hide(); panelHiddenAt = now(); } }, 60); });
+    panel.on('closed', () => { panel = null; });
+  }
+  const r = ctx.taskbar.getRect();
+  const wb = widget.bounds();
+  const [pw, ph] = panel.getSize();
+  const y = r.edge === 'top' ? r.y + r.height + 6 : r.y - ph - 6;
+  panel.setBounds({ x: Math.max(r.x + 6, wb.x - 8), y, width: pw, height: ph });
+  const show = () => { ctx.send(panel, 'state', snapshot()); ctx.send(panel, 'opened', { edge: r.edge }); panel.show(); panel.focus(); };
+  if (panel.webContents.isLoading()) panel.webContents.once('did-finish-load', show); else show();
+}
+
+/* ---------------- focus break ---------------- */
+async function startFocus() {
+  await closeIsland(true);
+  if (panel && !panel.isDestroyed()) panel.hide();
+  if (!s.focusEnabled) { logDrink(); return; }
+
+  const displays = screen.getAllDisplays();
+  const primaryId = screen.getPrimaryDisplay().id;
+  let shots = {};
+  await new Promise(r => setTimeout(r, 90)); // let the island disappear before we take the picture
+  try {
+    const maxW = Math.max(...displays.map(d => d.size.width)), maxH = Math.max(...displays.map(d => d.size.height));
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: maxW, height: maxH } });
+    for (const src of sources) shots[String(src.display_id)] = src.thumbnail.toJPEG(82);
+    if (sources.length === 1 && displays.length === 1) shots[String(displays[0].id)] = sources[0].thumbnail.toJPEG(82);
+  } catch (e) { ctx.log('screen capture failed, using dim overlay', e.message); }
+
+  focusWins = displays.map(d => {
+    const w = ctx.createWindow({
+      html: ui('focus.html'),
+      x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
+      frame: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      skipTaskbar: true, alwaysOnTop: true, hasShadow: false, focusable: true, show: false, backgroundColor: '#000000',
+      enableLargerThanScreen: true, kiosk: false,
+    });
+    w.setAlwaysOnTop(true, 'screen-saver');
+    w.setBounds(d.bounds);
+    const img = shots[String(d.id)];
+    w.webContents.once('did-finish-load', () => {
+      ctx.send(w, 'start', {
+        primary: d.id === primaryId,
+        image: img ? 'data:image/jpeg;base64,' + img.toString('base64') : null,
+        seconds: s.focusSeconds, blur: s.blurPx, dim: s.dimPercent, sound: s.sound,
+        today: todayCount(), goal: s.goalGlasses, glassMl: s.glassMl,
+      });
+      w.show();
+      if (d.id === primaryId) w.focus();
+    });
+    w.on('close', e => { if (focusWins.includes(w) && !w._allowClose) e.preventDefault(); });
+    return w;
+  });
+  // Block the usual escape hatches during the break; Ctrl+Alt+Del always still works.
+  try { globalShortcut.register('Alt+F4', () => {}); } catch {}
+  clearInterval(toTopTimer);
+  toTopTimer = setInterval(() => focusWins.forEach(w => { if (!w.isDestroyed()) { w.setAlwaysOnTop(true, 'screen-saver'); w.moveTop(); } }), 400);
+  clearTimeout(focusGuard);
+  focusGuard = setTimeout(() => endFocus(false), Math.max(5 * MIN, s.focusSeconds * 1000 + 4 * MIN)); // safety valve
+}
+
+function endFocus(drank) {
+  clearTimeout(focusGuard); clearInterval(toTopTimer);
+  try { globalShortcut.unregister('Alt+F4'); } catch {}
+  const wins = focusWins; focusWins = [];
+  wins.forEach(w => { if (!w.isDestroyed()) { w._allowClose = true; ctx.send(w, 'end'); setTimeout(() => !w.isDestroyed() && w.close(), 520); } });
+  if (drank) logDrink();
+  else setNext(now() + s.snoozeShort * MIN, { snoozed: true });
+}
+
+/* ---------------- module ---------------- */
+module.exports = {
+  id: 'water',
+  name: 'Water',
+  order: 10,
+  defaults,
+  settingsSchema,
+
+  init(c) {
+    ctx = c;
+    s = ctx.settings.get();
+    ctx.settings.onChange((all, keys) => {
+      s = all;
+      if (keys.includes('intervalMinutes')) {
+        const S = st();
+        const base = S.lastDrinkAt || now();
+        if (!S.snoozed) ctx.state.set({ nextAt: Math.max(now() + MIN, base + s.intervalMinutes * MIN), nextFrom: base });
+      }
+      if (keys.includes('showCountdown')) widget.setWidth(s.showCountdown ? 104 : 52);
+      push();
+    });
+
+    // First run, or the PC was off for a long time: start fresh instead of nagging right at login.
+    const S = st();
+    if (!S.nextAt) ctx.state.set({ nextAt: now() + s.intervalMinutes * MIN, nextFrom: now() });
+    else if (S.nextAt < now() - 30 * MIN) ctx.state.set({ nextAt: now() + 2 * MIN, nextFrom: now(), snoozed: false });
+
+    widget = ctx.createWidget({ width: s.showCountdown ? 104 : 52, html: ui('widget.html') });
+
+    ctx.ipc.handle('getState', () => snapshot());
+    ctx.ipc.on('widgetClick', () => togglePanel());
+    ctx.ipc.on('drink', () => startFocus());
+    ctx.ipc.on('snooze', m => { closeIsland(); setNext(now() + Number(m) * MIN, { snoozed: true }); });
+    ctx.ipc.on('drunk', () => endFocus(true));
+    ctx.ipc.on('logNow', () => { logDrink(); });
+    ctx.ipc.on('pause', m => pause(m));
+    ctx.ipc.on('resume', () => resume());
+    ctx.ipc.on('closeIsland', () => closeIsland());
+    ctx.ipc.on('hidePanel', () => { if (panel && !panel.isDestroyed()) panel.hide(); });
+    ctx.ipc.on('openSettings', () => { if (panel && !panel.isDestroyed()) panel.hide(); ctx.openSettings('water'); });
+    ctx.ipc.on('remindNow', () => { if (panel && !panel.isDestroyed()) panel.hide(); showIsland('manual'); });
+    ctx.ipc.handle('testReminder', () => { setTimeout(() => showIsland('test'), 300); return 'Reminder on its way'; });
+    ctx.ipc.handle('undoLast', () => undoLast());
+    ctx.ipc.on('setWidth', w => widget.setWidth(w));
+    ctx.ipc.on('islandMouse', (inside, e) => {
+      const w = require('electron').BrowserWindow.fromWebContents(e.sender);
+      if (w && !w.isDestroyed()) w.setIgnoreMouseEvents(!inside, { forward: true });
+    });
+
+    ctx.tray.addItems(() => {
+      const snap = snapshot();
+      const items = [
+        { label: `Water: ${snap.today} of ${snap.goal} glasses today`, enabled: false },
+        { label: 'Drink now', click: () => startFocus() },
+        { label: 'Log a glass without the break', click: () => logDrink() },
+      ];
+      if (snap.pausedUntil) items.push({ label: `Resume reminders (paused until ${new Date(snap.pausedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})`, click: resume });
+      else items.push({ label: 'Pause water reminders', submenu: [
+        { label: '30 minutes', click: () => pause(30) }, { label: '1 hour', click: () => pause(60) },
+        { label: '2 hours', click: () => pause(120) }, { label: 'Until tomorrow', click: () => { const d = new Date(); d.setHours(24, 0, 0, 0); pause((d - now()) / MIN); } },
+      ] });
+      return items;
+    });
+
+    tick = setInterval(() => { try { check(); } catch (e) { ctx.log(e); } }, 5000);
+    setInterval(push, 30_000); // keeps the countdown and day rollover fresh
+    powerMonitor.on('unlock-screen', () => setTimeout(check, 1500));
+    powerMonitor.on('resume', () => setTimeout(check, 3000));
+  },
+
+  dispose() { clearInterval(tick); clearInterval(nudgeTimer); },
+};

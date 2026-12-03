@@ -1,0 +1,42 @@
+{
+  "name": "sidekick",
+  "productName": "Sidekick",
+  "version": "0.1.0",
+  "description": "Personal all-in-one Windows helper that lives in the taskbar.",
+  "main": "src/main.js",
+  "author": "Arghya",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "dist": "electron-builder --win nsis",
+    "dist:portable": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "koffi": "^3.4.0"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.arghya.sidekick",
+    "productName": "Sidekick",
+    "directories": { "output": "dist" },
+    "files": ["src/**/*", "package.json"],
+    "asarUnpack": ["node_modules/koffi/**/*"],
+    "win": {
+      "target": ["nsis"],
+      "icon": "src/core/assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Sidekick"
+    }
+  }
+}

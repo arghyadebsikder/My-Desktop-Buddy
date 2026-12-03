@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# Built app (run app\Sidekick.exe). Rebuild instead of committing it.
+app/

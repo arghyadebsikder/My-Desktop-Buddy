@@ -1,0 +1,60 @@
+:root {
+  --island: #000000;
+  --raise: #1b1e22;
+  --raise-2: #2a2e33;
+  --text: #f2f6f8;
+  --muted: #8f9ba6;
+  --water: #5fd0ff;
+  --water-deep: #1f6fe0;
+  --ink: #03131f;
+  --due: #ffb547;
+  --tb-text: #f2f6f8;      /* text that sits directly on the taskbar */
+  --tb-muted: #a9b4bd;
+  --tb-hover: rgba(255, 255, 255, .075);
+  --tb-press: rgba(255, 255, 255, .045);
+  --display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --spring: cubic-bezier(.22, 1.25, .36, 1);
+  --ease: cubic-bezier(.3, .7, .2, 1);
+}
+:root[data-theme="light"] {
+  --tb-text: #121a22; --tb-muted: #4b5966; --tb-hover: rgba(0, 0, 0, .06); --tb-press: rgba(0, 0, 0, .035);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; font-family: var(--body); color: var(--text); user-select: none; -webkit-user-select: none; cursor: default; overflow: hidden; }
+button { font: inherit; color: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--water); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* Buttons used inside the black islands */
+.btn {
+  appearance: none; border: 0; border-radius: 14px; padding: 10px 14px; background: var(--raise); color: var(--text);
+  font-size: 13.5px; font-weight: 500; transition: background .15s, transform .12s var(--ease);
+}
+.btn:hover { background: var(--raise-2); }
+.btn:active { transform: scale(.97); }
+.btn.water { background: linear-gradient(180deg, #7ddcff, #3fb4f5); color: var(--ink); font-weight: 600; }
+.btn.water:hover { background: linear-gradient(180deg, #92e3ff, #52bdf7); }
+.btn[disabled] { opacity: .45; }
+
+/* Pause sheet, shared by the island and the panel */
+.sheet { position: absolute; inset: 0; background: var(--island); border-radius: inherit; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px;
+  opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity .2s var(--ease), transform .25s var(--ease); }
+.sheet.show { opacity: 1; transform: none; pointer-events: auto; }
+.sheet h3 { margin: 0; font: 600 17px/1.2 var(--display); }
+.sheet p { margin: 0; color: var(--muted); font-size: 12.5px; }
+.chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.custom { display: flex; gap: 8px; align-items: center; }
+.custom input, .custom select {
+  font: inherit; font-size: 13.5px; color: var(--text); background: var(--raise); border: 1px solid var(--raise-2); border-radius: 12px; padding: 8px 10px;
+}
+.custom input { width: 72px; text-align: right; font-variant-numeric: tabular-nums; }
+.sheet .row-end { display: flex; justify-content: space-between; align-items: center; margin-top: auto; }
+.linkish { appearance: none; background: none; border: 0; color: var(--muted); font-size: 12.5px; padding: 6px 4px; }
+.linkish:hover { color: var(--text); }
+
+.taphint { position: absolute; left: 50%; bottom: 10px; transform: translate(-50%, 6px); opacity: 0; transition: opacity .2s, transform .2s;
+  background: var(--raise-2); color: var(--text); font-size: 11.5px; padding: 4px 10px; border-radius: 999px; pointer-events: none; white-space: nowrap; }
+.taphint.show { opacity: 1; transform: translate(-50%, 0); }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; } }

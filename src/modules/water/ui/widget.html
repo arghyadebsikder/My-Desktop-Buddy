@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<link rel="stylesheet" href="common.css">
+<style>
+  html, body { height: 100%; }
+  body { display: flex; align-items: center; padding: 4px 0; }
+  #w {
+    height: 100%; width: 100%; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 8px;
+    border-radius: 6px; background: rgba(0,0,0,.004); transition: background .12s;
+  }
+  #w:hover { background: var(--tb-hover); }
+  #w:active { background: var(--tb-press); }
+  .drop { width: 22px; height: 28px; flex-shrink: 0; overflow: visible; }
+  .drop .shell { fill: none; stroke: var(--tb-muted); stroke-width: 1.6; transition: stroke .3s; }
+  .drop .liquid { transition: transform .9s var(--ease); }
+  .drop .shine { stroke: #fff; stroke-opacity: .7; stroke-width: 1.6; fill: none; stroke-linecap: round; }
+  .txt { display: flex; flex-direction: column; line-height: 1.1; min-width: 0; }
+  .main { font: 600 13px/1.15 var(--display); color: var(--tb-text); white-space: nowrap; }
+  .sub { font-size: 11px; color: var(--tb-muted); white-space: nowrap; margin-top: 1px; }
+  body.compact .txt { display: none; }
+  body.compact #w { justify-content: center; padding: 0; }
+
+  /* due: the empty drop breathes and the label turns amber */
+  body.due .drop .shell { stroke: var(--due); }
+  body.due .main { color: var(--due); }
+  body.due .drop { animation: breathe 1.6s var(--ease) infinite; transform-origin: 50% 60%; }
+  @keyframes breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+  body.paused .drop .liquid { fill: var(--tb-muted) !important; }
+  body.paused .drop { opacity: .7; }
+  .pausebars { display: none; }
+  body.paused .pausebars { display: inline; }
+</style>
+</head>
+<body>
+  <div id="w" role="button" aria-label="Water reminder">
+    <svg class="drop" viewBox="0 0 22 28" aria-hidden="true">
+      <defs>
+        <clipPath id="dropClip"><path d="M11 1.6C11 1.6 2.2 11.6 2.2 17.6a8.8 8.8 0 0 0 17.6 0C19.8 11.6 11 1.6 11 1.6Z"/></clipPath>
+        <linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7ddcff"/><stop offset="1" stop-color="#2a86ec"/></linearGradient>
+      </defs>
+      <g clip-path="url(#dropClip)">
+        <g class="liquid" id="liquid">
+          <path d="M-6 0 q4.5 -2 9 0 t9 0 t9 0 t9 0 V40 H-6Z" fill="url(#lg)" class="liquidfill"/>
+        </g>
+      </g>
+      <path class="shell" d="M11 1.6C11 1.6 2.2 11.6 2.2 17.6a8.8 8.8 0 0 0 17.6 0C19.8 11.6 11 1.6 11 1.6Z"/>
+      <path class="shine" d="M6.6 18.4a4.6 4.6 0 0 0 3.6 4.4"/>
+      <g class="pausebars" fill="var(--tb-text)"><rect x="7.6" y="13.5" width="2.2" height="7" rx="1"/><rect x="12.2" y="13.5" width="2.2" height="7" rx="1"/></g>
+    </svg>
+    <div class="txt"><span class="main num" id="main">--</span><span class="sub num" id="sub"></span></div>
+  </div>
+  <script src="shared.js"></script>
+  <script src="widget.js"></script>
+</body>
+</html>

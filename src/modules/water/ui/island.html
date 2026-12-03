@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<link rel="stylesheet" href="common.css">
+<style>
+  html, body { width: 100%; height: 100%; }
+  .island {
+    position: absolute; left: 20px; top: 0; width: 110px; height: 36px; border-radius: 20px;
+    background: var(--island); overflow: hidden;
+    box-shadow: 0 18px 40px rgba(0,0,0,.38), 0 2px 6px rgba(0,0,0,.3);
+    transition: width .52s var(--spring), height .52s var(--spring), border-radius .4s var(--ease), opacity .2s;
+    opacity: 0;
+  }
+  body.bottom .island { top: auto; bottom: 0; }
+  .island.open { opacity: 1; }
+  .content { position: absolute; inset: 0; padding: 18px 20px 18px; display: flex; flex-direction: column; gap: 14px;
+    opacity: 0; transform: scale(.96); transform-origin: 20% 0; transition: opacity .18s var(--ease), transform .3s var(--ease); }
+  .island.expanded .content { opacity: 1; transform: none; transition-delay: .14s; }
+  .head { display: flex; gap: 14px; align-items: center; }
+  .glass { width: 46px; height: 56px; flex-shrink: 0; }
+  .glass .wave { animation: slosh 2.4s linear infinite; }
+  @keyframes slosh { from { transform: translateX(0); } to { transform: translateX(-24px); } }
+  .glass .liquid { transform: translateY(26px); animation: rise 1.4s .35s var(--ease) forwards; }
+  @keyframes rise { to { transform: translateY(8px); } }
+  h2 { margin: 0; font: 600 19px/1.2 var(--display); letter-spacing: -.005em; }
+  .why { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .actions .drink { grid-column: 1 / -1; padding: 12px 14px; font-size: 14px; }
+  .island.nudge { animation: nudge .6s var(--ease); }
+  @keyframes nudge { 0%,100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(3px); } }
+</style>
+</head>
+<body>
+  <div class="island" id="island" role="dialog" aria-labelledby="title" aria-describedby="why">
+    <div class="content" id="content">
+      <div class="head">
+        <svg class="glass" viewBox="0 0 46 56" aria-hidden="true">
+          <defs>
+            <clipPath id="gc"><path d="M7 6h32l-3.6 42.4a4 4 0 0 1-4 3.6H14.6a4 4 0 0 1-4-3.6Z"/></clipPath>
+            <linearGradient id="gw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8be2ff"/><stop offset="1" stop-color="#2a86ec"/></linearGradient>
+          </defs>
+          <g clip-path="url(#gc)">
+            <g class="liquid"><path class="wave" d="M0 12 q6 -3 12 0 t12 0 t12 0 t12 0 t12 0 t12 0 V60 H0Z" fill="url(#gw)"/></g>
+          </g>
+          <path d="M7 6h32l-3.6 42.4a4 4 0 0 1-4 3.6H14.6a4 4 0 0 1-4-3.6Z" fill="none" stroke="#c9d6df" stroke-opacity=".55" stroke-width="2" stroke-linejoin="round"/>
+        </svg>
+        <div>
+          <h2 id="title">Time for some water</h2>
+          <p class="why num" id="why"></p>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn water drink" id="drink"></button>
+        <button class="btn num" id="s1"></button>
+        <button class="btn num" id="s2"></button>
+      </div>
+    </div>
+    <div class="taphint" id="hint"></div>
+  </div>
+  <script src="shared.js"></script>
+  <script src="island.js"></script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<link rel="stylesheet" href="common.css">
+<style>
+  html, body { width: 100%; height: 100%; background: #000; }
+  #shot { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: fill;
+    filter: blur(0) brightness(1) saturate(1); transform: scale(1); transition: filter .7s var(--ease), transform .7s var(--ease); }
+  body.fallback #shot { display: none; }
+  body.fallback { background: radial-gradient(120% 90% at 50% 40%, #0c2236, #000); }
+  #veil { position: fixed; inset: 0; background: radial-gradient(48% 52% at 50% 50%, rgba(0,0,0,.5), rgba(0,0,0,.12) 70%, rgba(0,0,0,0)); opacity: 0; transition: opacity .7s var(--ease); }
+  body.secondary #veil { display: none; }
+  .stage { position: fixed; inset: 0; display: grid; place-items: center; opacity: 0; transform: translateY(10px); transition: opacity .5s .25s var(--ease), transform .6s .25s var(--ease); }
+  body.on .stage { opacity: 1; transform: none; }
+  body.secondary .stage { display: none; }
+  .card { display: flex; flex-direction: column; align-items: center; text-align: center; color: #fff; text-shadow: 0 1px 18px rgba(0,0,0,.35); }
+  .big-glass { width: 150px; height: 190px; margin-bottom: 26px; filter: drop-shadow(0 20px 40px rgba(0,0,0,.4)); }
+  .big-glass .wave { animation: slosh 2.6s linear infinite; }
+  @keyframes slosh { from { transform: translateX(0); } to { transform: translateX(-60px); } }
+  .big-glass .level { transform: translateY(22px); }
+  .big-glass .check { opacity: 0; transform: scale(.6); transform-origin: 75px 105px; transition: opacity .25s, transform .4s var(--spring); }
+  body.done .big-glass .check { opacity: 1; transform: none; }
+  h1 { margin: 0; font: 600 44px/1.1 var(--display); letter-spacing: -.015em; }
+  .msg { margin: 12px 0 30px; font-size: 16px; color: rgba(255,255,255,.82); min-height: 1.4em; }
+  .confirm {
+    position: relative; overflow: hidden; border: 0; border-radius: 999px; padding: 15px 34px; min-width: 260px;
+    font: 600 16px var(--body); color: rgba(255,255,255,.6); background: rgba(255,255,255,.14);
+    backdrop-filter: blur(8px); transition: color .25s, background .25s, transform .12s;
+  }
+  .confirm .bar { position: absolute; inset: 0; transform-origin: left; transform: scaleX(0); background: rgba(127, 220, 255, .28); }
+  .confirm span { position: relative; }
+  .confirm:not([disabled]) { color: var(--ink); background: linear-gradient(180deg, #8be2ff, #3fb4f5); }
+  .confirm:not([disabled]) .bar { display: none; }
+  .confirm:not([disabled]):hover { filter: brightness(1.06); }
+  .confirm:not([disabled]):active { transform: scale(.98); }
+  .tally { margin-top: 18px; font-size: 13px; color: rgba(255,255,255,.6); }
+</style>
+</head>
+<body>
+  <img id="shot" alt="">
+  <div id="veil"></div>
+  <div class="stage">
+    <div class="card" role="dialog" aria-labelledby="h" aria-describedby="msg">
+      <svg class="big-glass" viewBox="0 0 150 190" aria-hidden="true">
+        <defs>
+          <clipPath id="bc"><path d="M22 14h106l-11.5 158a10 10 0 0 1-10 9.3H43.5a10 10 0 0 1-10-9.3Z"/></clipPath>
+          <linearGradient id="bw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9be7ff"/><stop offset="1" stop-color="#2479e6"/></linearGradient>
+        </defs>
+        <path d="M22 14h106l-11.5 158a10 10 0 0 1-10 9.3H43.5a10 10 0 0 1-10-9.3Z" fill="rgba(255,255,255,.08)"/>
+        <g clip-path="url(#bc)">
+          <g class="level" id="level"><path class="wave" d="M0 0 q15 -7 30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 V200 H0Z" fill="url(#bw)"/></g>
+        </g>
+        <path d="M22 14h106l-11.5 158a10 10 0 0 1-10 9.3H43.5a10 10 0 0 1-10-9.3Z" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M40 34 L48 150" stroke="rgba(255,255,255,.45)" stroke-width="4" stroke-linecap="round"/>
+        <g class="check"><circle cx="75" cy="105" r="30" fill="#fff"/><path d="M61 106l9 9 19-20" fill="none" stroke="#1f6fe0" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></g>
+      </svg>
+      <h1 id="h">Drink your water</h1>
+      <p class="msg num" id="msg">Slow sips. Your screen comes back in a moment.</p>
+      <button class="confirm" id="confirm" disabled><span class="bar" id="bar"></span><span id="label">I have drunk water</span></button>
+      <div class="tally num" id="tally"></div>
+    </div>
+  </div>
+  <script src="shared.js"></script>
+  <script src="focus.js"></script>
+</body>
+</html>
