@@ -1,0 +1,12 @@
+/* Shared by every widget's ring icon. Colors come from the widget's own variables. */
+.rings { position: relative; display: inline-block; flex: none; }
+.rings > svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.rings circle { fill: none; }
+.rings .rt { stroke: var(--track, rgba(255, 255, 255, .14)); }
+.rings .ra { stroke: var(--ok, #6fd3a2); stroke-linecap: round; transition: stroke-dasharray .6s cubic-bezier(.2, .8, .2, 1), stroke .3s ease, opacity .3s ease; }
+.rings .ra[data-level="warn"] { stroke: var(--warn, #f2b45a); }
+.rings .ra[data-level="crit"] { stroke: var(--crit, #f2705f); }
+.rings .ra[data-level="none"] { stroke: var(--idle, #9aa4b2); }
+.rings .ra[data-level="accent"] { stroke: var(--accent, #4cc2ff); }
+.rings .rm { fill: var(--fg, #fff); stroke: none; opacity: .85; }
+.rings .rc { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.2px; line-height: 1; }

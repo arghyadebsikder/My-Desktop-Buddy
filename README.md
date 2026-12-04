@@ -7,6 +7,7 @@ A personal all-in-one helper for Windows 11. It lives on the taskbar (or on the 
 | Water | `src/modules/water` | A drop on the taskbar that drains until your next glass, a Dynamic-Island-style reminder, a frozen and blurred focus break while you drink, a daily goal and a 7-day history. |
 | Claude usage | `src/modules/claude-usage` | Your Claude plan usage and reset times on the taskbar, with a detailed hover popup, charts and reset reminders. |
 | Screen time | `src/modules/screen-time` | How long you really use the PC today (idle, locked and sleeping time never counts), which apps take the time, hour-by-hour, week, month and year charts, break and eye-rest reminders, an optional daily limit and a late-night nudge. |
+| Planner | `src/modules/planner` | A to-do list and calendar in one: quizzes, presentations, assignments, exams and tasks with a deadline and as many reminders as you want for each (pop-up, Windows notification or both, before the deadline, on a day at a time, or at an exact moment, asking again until you answer), repeats, subtasks, a month and week calendar and a taskbar ring that counts down to the next deadline. |
 | Internet speed | `src/modules/net-speed` | Live download and upload speed on the taskbar, a live chart, data usage by day, month and year (kept for up to 10 years), a monthly data plan tracker, alerts and a speed test. |
 
 ## Folder layout
@@ -16,7 +17,7 @@ My Desktop Buddy\
 ├─ src\                 the source code
 │  ├─ main.js           app entry: single instance, auto-start, core settings, moving data over from Sidekick
 │  ├─ core\             tray, settings window, taskbar and desktop widgets, JSON storage
-│  └─ modules\          one folder per feature (water, claude-usage, net-speed, screen-time)
+│  └─ modules\          one folder per feature (water, claude-usage, net-speed, screen-time, planner)
 ├─ build\               the installer script (installer.nsi) and make-installer.sh
 ├─ dist\                build output, including My-Desktop-Buddy-Setup-<version>.exe. Not in git.
 ├─ package.json         dependencies and build config
@@ -46,7 +47,8 @@ My Desktop Buddy starts by itself when you sign in to Windows (hidden, straight 
 Every module (Water reminder, Claude usage, Internet speed, Screen time) is a *feature*. In **Settings > General > Features** each one has:
 
 - **An on/off switch.** A feature that's off doesn't run at all: no widget, no reminders, no notifications, no tray items, and its settings tab is hidden. Turning it back on starts it straight away, no restart needed. Your settings and history are kept while it's off.
-- **Taskbar or Desktop.** *Taskbar* puts the widget on the left of the taskbar, like before. *Desktop* turns it into a desktop widget: a small card that sits on your wallpaper.
+- **Taskbar, Desktop or Both.** *Taskbar* puts the widget on the left of the taskbar, like before. *Desktop* turns it into a desktop widget: a small card that sits on your wallpaper. *Both* shows a small version on the taskbar (just the round icon, to save room) and the full widget on the desktop at the same time. Hovering or clicking either one opens the same details popup.
+- **Round icons.** Every widget has a ring icon that fills clockwise from the top. Claude usage has two: the outer ring is the weekly limit and the inner ring the 5-hour limit, each with a small dot showing how far through its window the clock is. Water: a ring round the drop fills until the next reminder, and the drop itself shows today's progress toward your goal. Screen time: outer ring is today against your daily limit, inner ring is time since your last break. Internet speed: a ring that fills as the connection gets busy, plus an outer ring for your monthly data limit when you track one.
 
 **Desktop widgets**
 - They sit **behind** your normal windows, like a desktop gadget, so they never cover your work.
@@ -54,6 +56,13 @@ Every module (Water reminder, Claude usage, Internet speed, Screen time) is a *f
 - **Drag** one to move it. Its spot is saved and kept across restarts. New ones start in the top-right corner of the main screen. **Settings > General > Desktop widgets** can lock them in place or put them all back in the corner.
 - Hover and click work the same as on the taskbar: hover to peek at the popup, click to keep it open. The popup opens below the widget (or above it, near the bottom of the screen).
 - The water reminder's Dynamic Island still appears at the top-left of the taskbar, and the blurred focus break still covers every screen, wherever the drop lives.
+
+**Resize and customize widgets**
+- **Size**: in **Settings > General > Features**, press *Customize size and look* under a feature. The *Size* slider scales its widget from 50% to 125% on the taskbar (so many widgets fit in little space) and from 50% to 160% on the desktop. Everything inside scales with it, in every feature.
+- **Ctrl + drag**: hold Ctrl and drag a widget sideways to resize it live, on the taskbar or the desktop. It snaps to steps of 5%, and the size is saved.
+- **Icon only** (taskbar): hides the text and keeps just the icon or ring (Water reminder, Claude usage and Screen time), so the widget takes very little room.
+- **Desktop look**: card or no background, light or dark text, your own card color, card opacity, rounded corners, thin outline, and a lock for just that widget. Four buttons move a widget to a screen corner.
+- *Reset this widget's look* puts one feature back to the standard size and look. What each widget shows (for example the Claude usage line, the speed layout or the screen-time bar) is still set on that feature's own settings tab.
 
 ## Everyday use
 
@@ -80,6 +89,16 @@ Every module (Water reminder, Claude usage, Internet speed, Screen time) is a *f
 - **Reminders** (Windows notifications): a break reminder after 60 minutes without a 5-minute break (then again every 15 minutes), an optional 20-20-20 eye rest every 20 minutes, an optional daily limit with a warning at 80% and again at 100%, and an optional "still up late" nudge after a time you choose.
 - **Pause**: the pause button in the popup, or the tray menu (30 minutes, 1 hour, 2 hours or until you resume).
 
+**Planner**
+- **Widget**: the outer ring fills clockwise from the top as the next deadline gets closer (full = it is due; amber under 24 hours, red under 1 hour), the inner ring shows how much of today's list is done, and the number in the middle is what is still open today. Text: the next deadline and how long is left, or "N overdue" in red. A small dot appears while a reminder waits for your answer. Icon only (taskbar) keeps just the ring.
+- **Hover** the widget for today's agenda (overdue, today, tomorrow, next 7 days, later) with check circles, and a quick add box. **Click** it to open the planner window. **Ctrl + Alt + P** adds from anywhere.
+- **Quick add** understands plain sentences: "Physics quiz friday 3pm !!", "submit report in 3 days #uni", "gym every monday 6:30pm", "presentation dec 12", "call mom tomorrow at 9am". Words like quiz, exam, presentation, assignment and meeting set the type; `!`, `!!`, `!!!` (or `!high`) set the priority; `#word` adds a tag. What it understood is shown as chips before you press Enter. *Details* (or Ctrl + Enter) opens the full form with it filled in.
+- **Planner window**: Today, Upcoming, Calendar (month and week, drag an item to another day), Done and Trash, with filters by type and tag and a search box. Keys: N new item, / search, T today, Esc closes the editor.
+- **Items**: type (task, quiz, exam, presentation, assignment, project, meeting, event, other), a deadline date and optional time (all day = due at the end of the day), optional length, repeat (daily, weekly on chosen days, monthly, yearly, every N, until a date), priority, notes, subtasks and tags. Ticking off a repeating item moves it to its next date by itself. Tick-offs have an Undo.
+- **Reminders** (as many as you like per item, each with its own style): *Before the deadline* (0 to 999 minutes, hours, days or weeks), *Day + time* ("1 day before at 9:00 AM", "on the day at 8:00"), or an *Exact time*. Each one is a **pop-up** (a card with Done, Snooze, Open), a **Windows notification**, or **both**, and can **ask again every N minutes until you answer**. Snooze offers 5 min to 3 hours, this evening and tomorrow 9 AM. New items start from a set you choose in settings (None, Basic, Standard, Thorough), and you can apply any set to an item with one click. A reminder that was missed while the app or PC was off shows once when it is back. During a fullscreen app, a presentation or a locked screen you get a notification instead of a pop-up; optional quiet hours turn pop-ups into silent notifications.
+- **Export**: a calendar file (.ics, with reminders and repeats) for Google Calendar or Outlook, or a CSV spreadsheet.
+- **Safe**: saved in `planner.json` with the same safe saving and backups as everything else. *Delete* only moves an item to the Trash; nothing is erased until you choose Delete forever. Finished items stay in Done.
+
 **Internet speed**
 - **Widget**: download (↓) and upload (↑) speed, updated every second, with a faint mini graph of the last 40 readings behind the numbers. Speeds below 1 KB/s are dimmed so you can tell at a glance when nothing is moving.
 - **Popup**: hover the widget to peek, click to keep it open, Esc to close. It has three views:
@@ -97,9 +116,10 @@ Open Settings from the tray icon, or by starting My Desktop Buddy again (Start m
 - **Water reminder**: reminder interval, snooze lengths, button text, nudges, drip sound, focus break (on/off, wait time, blur, dim), daily goal and glass size, active hours, hold reminders while you're away or in a fullscreen app, secret tap count, a test button and "undo last glass".
 - **Claude usage**: data source, claude.ai sign-in or session key, Claude Code folder, refresh interval, what the widget shows, reset reminders and warning levels, and a link to the official usage page.
 - **Screen time**: how long of being away stops the count, fullscreen counting, when the day starts (midnight, or later if you work past midnight), recording and ignoring apps, what the widget's small bar shows, break and eye-rest reminders, the daily limit, the late-night nudge, week start, how long to keep history (1 to 10 years), pause, export to CSV and delete history.
+- **Planner**: the reminders a new item starts with, where pop-ups appear, notification sound, the Snooze button length, quiet hours, the Ctrl + Alt + P shortcut, what the widget text shows, how long the outer ring takes to fill, week start, export (.ics or CSV), open the data folder, move finished items to the trash and delete everything.
 - **Internet speed**: which network adapter to measure (Automatic, all adapters including VPN, or one adapter you pick), units (bytes or bits, 1000 or 1024, automatic or fixed KB/MB/GB, decimal places), how often it updates (every 0.5 to 5 seconds) and how much it smooths the numbers, the widget's layout (download above upload, side by side, download only, upload only or combined), labels, colors for download and upload, mini graph, text size and dim level, a monthly data limit with billing day and warning level, usage alerts, the first day of the week, how many years of history to keep (1 to 10), export to CSV, delete history, and a speed test button.
 
-Your settings and history are saved in `%APPDATA%\My Desktop Buddy\settings.json` and `state.json`, and internet usage in `net-usage.json` (with a daily backup, `net-usage.json.bak`), and screen time in `screen-time.json` (with a daily backup too). None of it is in this folder, so updating or moving the app keeps them.
+Your settings and history are saved in `%APPDATA%\My Desktop Buddy\settings.json` and `state.json`, and internet usage in `net-usage.json` (with a daily backup, `net-usage.json.bak`), and screen time in `screen-time.json` and `planner.json` (each with a daily backup too). None of it is in this folder, so updating or moving the app keeps them.
 
 ## How the internet speed is measured
 
@@ -171,7 +191,19 @@ Settings field types: `boolean`, `number`, `text`, `password`, `time`, `select`,
 
 The module is picked up automatically: it shows up in Settings > General > Features (on, on the taskbar, by default), its widget goes on the taskbar and its tab appears in Settings.
 
+## Your data and how it stays safe
+
+Everything the app remembers lives in `%APPDATA%\My Desktop Buddy`, never in the install folder: `settings.json`, `state.json` (water log, Claude usage state), `net-usage.json`, `screen-time.json`, `planner.json` and `claude-usage-history.json`. Nothing is ever deleted unless you delete it: histories are kept **forever** by default (Settings has a "Keep history for" choice per feature), and the water log is never trimmed.
+
+- **Saved to disk safely.** Every file is written to a `.tmp` file, flushed to the disk, then moved into place, so a power cut can never leave a half-written file. The previous good copy is kept as `<file>.bak` (refreshed every 10 minutes) and as a daily snapshot in `backups\auto\<day>\` (30 days).
+- **Self-healing.** If a file is missing or unreadable at start-up, the newest good copy is restored automatically, and the broken file is kept as `<file>.corrupt-<time>` instead of being overwritten. What happened is logged in `data-safety.log`.
+- **Saved at the right moments.** Every few seconds while running, and straight away when Windows shuts down, restarts or signs out, when the PC locks or goes to sleep, when you quit or restart from the tray, and when the installer asks the app to close (`"My Desktop Buddy.exe" --quit`).
+- **Updates never touch it.** Setup copies your `.json` files to `backups\pre-install-<date>-v<version>\` first (the last 20 are kept). Uninstalling keeps your data unless you answer Yes to the question at the end (a silent uninstall always keeps it).
+- **Settings > General > Your data** opens the folder and makes an extra copy (`backups\manual-<time>\`) on demand. Deleting a history from its own settings page also deletes that history's backup copies.
+
+To restore by hand: close the app, copy a file from `backups\...` over the one in `%APPDATA%\My Desktop Buddy`, and start the app again.
+
 ## Uninstall
 
 1. Open **Settings > Apps > Installed apps**, find **My Desktop Buddy**, and choose **Uninstall**. This closes the app and removes it, its shortcuts and its startup entry.
-2. Your settings and history stay in `%APPDATA%\My Desktop Buddy` in case you reinstall. Delete that folder (and `%APPDATA%\Sidekick`, if it's still there) to remove them too.
+2. Your settings and history stay in `%APPDATA%\My Desktop Buddy` in case you reinstall (the uninstaller asks whether to delete them too; the default is No). Delete that folder (and `%APPDATA%\Sidekick`, if it's still there) to remove them too.

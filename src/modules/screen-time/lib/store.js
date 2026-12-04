@@ -13,8 +13,10 @@
 // A "day" starts at the hour chosen in Settings (midnight by default), so a night owl's 1 AM
 // still belongs to the evening before.
 
-const fs = require('fs');
 const path = require('path');
+const safeio = require('../../../core/safeio');
+
+const VALID = (d) => d && typeof d === 'object' && d.days && typeof d.days === 'object';
 
 const DAY = 86400_000;
 const pad = (n) => String(n).padStart(2, '0');
@@ -45,34 +47,17 @@ class ScreenStore {
   }
 
   load() {
-    for (const f of [this.file, this.file + '.bak']) {
-      try {
-        const d = JSON.parse(fs.readFileSync(f, 'utf8'));
-        if (d && d.days) {
-          this.data = { version: 1, created: Date.now(), apps: {}, ...d };
-          if (f === this.file) this.backup();
-          return;
-        }
-      } catch { /* try the next one */ }
+    const r = safeio.readJson(this.file, { validate: VALID });
+    if (r.data) {
+      this.data = { version: 1, created: Date.now(), apps: {}, ...r.data };
+      if (r.recovered) { this.dirty = true; this.flush(); } // came back from a backup: write it into place again
     }
-  }
-
-  backup() {
-    try {
-      const bak = this.file + '.bak';
-      let old = 0;
-      try { old = fs.statSync(bak).mtimeMs; } catch { /* none yet */ }
-      if (Date.now() - old > DAY) fs.copyFileSync(this.file, bak);
-    } catch { /* ignore */ }
   }
 
   flush() {
     if (!this.dirty) return;
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = this.file + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(this.data));
-      fs.renameSync(tmp, this.file);
+      safeio.writeJson(this.file, JSON.stringify(this.data), { validate: VALID });
       this.dirty = false;
     } catch (e) { console.error('[screen-time] save failed', e); }
   }
@@ -272,16 +257,13 @@ class ScreenStore {
   }
 
   // Past days: fold app entries under a minute into "Other apps" and drop what is past retention.
+  // years <= 0 means "keep everything": nothing is ever removed unless the user picks a limit.
+  // (Older versions also folded small apps of past days into "Other apps"; that is gone, no detail is lost.)
   prune(years, todayKey) {
-    const cutoff = dayKey(addDays(parseDay(todayKey), -Math.round(365.25 * Math.max(1, years))));
     let changed = false;
-    for (const k of Object.keys(this.data.days)) {
-      if (k < cutoff) { delete this.data.days[k]; changed = true; continue; }
-      if (k === todayKey) continue;
-      const a = this.data.days[k].a || {};
-      let other = a._other || 0, folded = false;
-      for (const [exe, s] of Object.entries(a)) if (exe !== '_other' && s < 60) { other += s; delete a[exe]; folded = true; }
-      if (folded) { a._other = round1(other); changed = true; }
+    if (years > 0) {
+      const cutoff = dayKey(addDays(parseDay(todayKey), -Math.round(365.25 * years)));
+      for (const k of Object.keys(this.data.days)) if (k < cutoff) { delete this.data.days[k]; changed = true; }
     }
     // Forget names of apps that no day mentions any more.
     const used = new Set();
@@ -294,6 +276,7 @@ class ScreenStore {
     this.data = { version: 1, created: Date.now(), days: {}, apps: {} };
     this.dirty = true;
     this.flush();
+    safeio.purgeBackups(this.file); // the user asked for it to be gone, so the backup copies go too
   }
 
   toCsv() {

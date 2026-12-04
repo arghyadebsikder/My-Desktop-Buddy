@@ -32,6 +32,7 @@ const defaults = {
   upColor: '#d9843a',
   widgetGraph: 'behind',
   widgetFontSize: 12,
+  widgetRing: true,
   idleKB: 1,
   weekStart: 'mon',
   capEnabled: false,
@@ -41,7 +42,8 @@ const defaults = {
   capCounts: 'both',
   dailyAlertGB: 0,
   notifyConnection: false,
-  retentionYears: 10,
+  retentionYears: 0, // 0 = keep forever
+  retentionMigrated: false,
 };
 
 const settingsSchema = [
@@ -84,6 +86,7 @@ const settingsSchema = [
   { key: 'widgetGraph', label: 'Mini graph', type: 'select', options: [
     { value: 'behind', label: 'Behind the numbers' }, { value: 'side', label: 'Next to the numbers' }, { value: 'off', label: 'Off' }],
     help: 'A small graph of the last 40 readings.' },
+  { key: 'widgetRing', label: 'Show a ring', type: 'boolean', help: 'A round gauge next to the numbers: it fills clockwise from the top as the connection gets busier. With a monthly data limit turned on, an outer ring also shows how much of the limit is used.' },
   { key: 'widgetFontSize', label: 'Text size', type: 'number', min: 10, max: 16, step: 1, unit: 'px' },
   { key: 'idleKB', label: 'Dim the number when slower than', type: 'number', min: 0, max: 10000, step: 1, unit: 'KB/s', help: '0 never dims.' },
 
@@ -103,7 +106,7 @@ const settingsSchema = [
   { key: 'weekStart', label: 'Week starts on', type: 'select', options: [
     { value: 'mon', label: 'Monday' }, { value: 'sun', label: 'Sunday' }, { value: 'sat', label: 'Saturday' }] },
   { key: 'retentionYears', label: 'Keep usage history for', type: 'select', options: [
-    { value: 1, label: '1 year' }, { value: 2, label: '2 years' }, { value: 3, label: '3 years' }, { value: 5, label: '5 years' }, { value: 10, label: '10 years' }] },
+    { value: 0, label: 'Forever (never delete)' }, { value: 1, label: '1 year' }, { value: 2, label: '2 years' }, { value: 3, label: '3 years' }, { value: 5, label: '5 years' }, { value: 10, label: '10 years' }] },
   { type: 'action', label: 'Save the daily history as a spreadsheet (CSV)', button: 'Export…', action: 'exportCsv' },
   { type: 'action', label: 'Open the folder where history is saved', button: 'Open folder', action: 'openDataFolder' },
   { type: 'action', label: 'Delete all usage history', button: 'Delete…', action: 'clearHistory' },
@@ -143,6 +146,13 @@ let backendError = null;
 const test = { running: false, phase: null, progress: 0, live: null, error: null, abort: null };
 
 function S() { return { ...defaults, ...(ctx.settings.get() || {}) }; }
+// Years of history to keep; 0 = forever. Older versions defaulted to 10 years: switch to "forever" once.
+function retention() {
+  const s = ctx.settings.get() || {};
+  if (!s.retentionMigrated) ctx.settings.set({ retentionYears: 0, retentionMigrated: true });
+  const n = Number(S().retentionYears);
+  return n > 0 ? n : 0;
+}
 function store() { return ctx.state.get() || {}; }
 function log(...a) { try { ctx.log(...a); } catch { /* ignore */ } }
 function unitOpts(s = S()) { return { unitSystem: s.unitSystem, unitBase: s.unitBase, unitScale: s.unitScale, decimals: s.decimals }; }
@@ -215,8 +225,19 @@ async function sample() {
   }
 }
 
+let capPctAt = 0, capPctVal = null;
+// Share of the monthly data limit used, for the widget ring (refreshed about once a minute).
+function capPctNow() {
+  const t = Date.now();
+  if (t - capPctAt > 60_000) {
+    capPctAt = t;
+    try { const c = capInfo(); capPctVal = c ? { pct: c.pct, warn: Number(S().capWarnPct) || 80 } : null; } catch { capPctVal = null; }
+  }
+  return capPctVal;
+}
+
 function tick() {
-  const payload = { t: current.t, down: current.down, up: current.up };
+  const payload = { t: current.t, down: current.down, up: current.up, cap: capPctNow() };
   if (widget && widget.win && !widget.win.isDestroyed()) ctx.send(widget.win, 'tick', payload);
   if (popup && !popup.isDestroyed() && popup.isVisible()) ctx.send(popup, 'tick', payload);
 }
@@ -361,7 +382,7 @@ function selectionLabel(s = S()) {
 function widgetSettings(s = S()) {
   return {
     ...unitOpts(s),
-    widgetLayout: s.widgetLayout, widgetLabels: s.widgetLabels, widgetColorMode: s.widgetColorMode,
+    widgetLayout: s.widgetLayout, widgetLabels: s.widgetLabels, widgetColorMode: s.widgetColorMode, widgetRing: s.widgetRing !== false,
     downColor: s.downColor, upColor: s.upColor, widgetGraph: s.widgetGraph,
     widgetFontSize: s.widgetFontSize, idleKB: s.idleKB, refreshMs: s.refreshMs,
   };
@@ -602,7 +623,7 @@ function init(c) {
   ctx = c;
   disposed = false;
   history = new UsageHistory(ctx.paths.userData);
-  history.prune(Number(S().retentionYears) || 10);
+  history.prune(retention());
   backend = createBackend(log);
   log('counters via', backend.name);
 
@@ -651,7 +672,7 @@ function init(c) {
     if (k.has('refreshMs') || k.has('smoothing')) restartSampling();
     if (k.has('enabled')) applyWidgetVisibility();
     if (k.has('adapter')) { raw.length = 0; Object.assign(session, { peakDown: 0, peakUp: 0 }); }
-    if (k.has('retentionYears')) history.prune(Number(all.retentionYears) || 10);
+    if (k.has('retentionYears')) history.prune(Number(all.retentionYears) > 0 ? Number(all.retentionYears) : 0);
     pushState();
   });
   if (ctx.onTheme) ctx.onTheme(() => pushState());
@@ -665,14 +686,16 @@ function init(c) {
 
   sample();
   restartSampling();
-  flushTimer = setInterval(() => { history.flush(); }, 60_000);
+  flushTimer = setInterval(() => { history.flush(); }, 15_000);
   stateTimer = setInterval(() => {
     checkAlerts();
     if (popup && !popup.isDestroyed() && popup.isVisible()) pushState();
     else if (widget && widget.win && !widget.win.isDestroyed()) ctx.send(widget.win, 'state', buildState(false));
   }, 5000);
-  pruneTimer = setInterval(() => history.prune(Number(S().retentionYears) || 10), 6 * 3600_000);
+  pruneTimer = setInterval(() => history.prune(retention()), 6 * 3600_000);
 }
+
+function flush() { try { history && history.flush(); } catch { /* ignore */ } }
 
 function dispose() {
   disposed = true;
@@ -687,6 +710,6 @@ function dispose() {
 }
 
 module.exports = {
-  id: ID, name: 'Internet speed', order: 30, defaults, settingsSchema, init, dispose,
+  id: ID, name: 'Internet speed', order: 30, defaults, settingsSchema, init, dispose, flush,
   description: 'Live download and upload speed, data usage by day, month and year, a monthly data plan tracker and a speed test.',
 };

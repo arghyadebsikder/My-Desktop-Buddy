@@ -2,9 +2,9 @@
 // Small pure helpers: usage history and burn-rate projection.
 
 const HOUR = 3600_000;
-const KEEP_MS = 8 * 24 * HOUR;
+const LIVE_MS = 8 * 24 * HOUR; // samples older than this move to the long-term archive (see archive.js)
 
-/** Add a sample, collapsing samples closer than 60 s together. */
+/** Add a sample, collapsing samples closer than 60 s together. Never drops anything: see splitOld(). */
 function addSample(history, limits, now = Date.now()) {
   if (!limits) return history;
   const s = {
@@ -13,11 +13,18 @@ function addSample(history, limits, now = Date.now()) {
     fiveReset: limits.fiveHour ? limits.fiveHour.resetsAt : null,
     week: limits.sevenDay ? round1(limits.sevenDay.pct) : null,
   };
-  const out = history.filter((h) => now - h.t < KEEP_MS);
+  const out = history.slice();
   const last = out[out.length - 1];
   if (last && now - last.t < 60_000) out[out.length - 1] = s;
   else out.push(s);
   return out;
+}
+
+/** Splits the history into the live part and the samples older than 8 days (to be archived, not deleted). */
+function splitOld(history, now = Date.now()) {
+  const old = [], live = [];
+  for (const h of history) (now - h.t >= LIVE_MS ? old : live).push(h);
+  return { old, live };
 }
 
 function round1(n) { return Math.round(n * 10) / 10; }
@@ -46,4 +53,4 @@ function projectFiveHour(history, limits, now = Date.now()) {
   };
 }
 
-module.exports = { addSample, projectFiveHour };
+module.exports = { addSample, projectFiveHour, splitOld };

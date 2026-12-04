@@ -1,17 +1,19 @@
 'use strict';
 // Data usage history, kept per adapter in its own file (%APPDATA%\My Desktop Buddy\net-usage.json).
 //
-//   days:  { 'YYYY-MM-DD':    { <adapterId>: [rx, tx] } }   kept for up to 10 years
-//   hours: { 'YYYY-MM-DD HH': { <adapterId>: [rx, tx] } }   kept for 8 days (for the "Day" chart)
+//   days:  { 'YYYY-MM-DD':    { <adapterId>: [rx, tx] } }   kept forever unless the user sets a limit
+//   hours: { 'YYYY-MM-DD HH': { <adapterId>: [rx, tx] } }   kept as long as the daily totals (for the "Day" chart)
 //   adapters: { <adapterId>: { name, desc, kind, hw, firstSeen, lastSeen } }
 //
 // Byte totals for "Automatic" add up the adapters marked hw (physical), so a VPN
 // riding on top of Wi-Fi is not counted twice.
 
-const fs = require('fs');
 const path = require('path');
+const safeio = require('../../../core/safeio');
 
-const HOUR_DAYS = 8;
+const VALID = (d) => d && typeof d === 'object' && d.days && typeof d.days === 'object';
+
+const HOUR_DAYS = 36500; // hourly detail is kept as long as the daily totals
 const DAY = 86400_000;
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -30,34 +32,17 @@ class UsageHistory {
   }
 
   load() {
-    for (const f of [this.file, this.file + '.bak']) {
-      try {
-        const d = JSON.parse(fs.readFileSync(f, 'utf8'));
-        if (d && d.days) {
-          this.data = { version: 1, adapters: {}, days: {}, hours: {}, ...d };
-          if (f === this.file) this.backup();
-          return;
-        }
-      } catch { /* try the next one */ }
+    const r = safeio.readJson(this.file, { validate: VALID });
+    if (r.data) {
+      this.data = { version: 1, adapters: {}, days: {}, hours: {}, ...r.data };
+      if (r.recovered) { this.dirty = true; this.flush(); } // came back from a backup: write it into place again
     }
-  }
-
-  backup() {
-    try {
-      const bak = this.file + '.bak';
-      let old = 0;
-      try { old = fs.statSync(bak).mtimeMs; } catch { /* none yet */ }
-      if (Date.now() - old > DAY) fs.copyFileSync(this.file, bak);
-    } catch { /* ignore */ }
   }
 
   flush() {
     if (!this.dirty) return;
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = this.file + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(this.data));
-      fs.renameSync(tmp, this.file);
+      safeio.writeJson(this.file, JSON.stringify(this.data), { validate: VALID });
       this.dirty = false;
     } catch (e) { console.error('[net-speed] history save failed', e); }
   }
@@ -84,17 +69,19 @@ class UsageHistory {
     this.dirty = true;
   }
 
-  prune(retentionYears = 10, now = Date.now()) {
+  // retentionYears <= 0 means "keep everything": nothing is removed unless the user picks a limit.
+  prune(retentionYears = 0, now = Date.now()) {
+    if (!(retentionYears > 0)) return;
     const cutDay = dayKey(addDays(new Date(now), -Math.round(retentionYears * 365.25)));
     for (const k of Object.keys(this.data.days)) if (k < cutDay) { delete this.data.days[k]; this.dirty = true; }
-    const cutHour = hourKey(addDays(new Date(now), -HOUR_DAYS));
-    for (const k of Object.keys(this.data.hours)) if (k < cutHour) { delete this.data.hours[k]; this.dirty = true; }
+    for (const k of Object.keys(this.data.hours)) if (k < cutDay) { delete this.data.hours[k]; this.dirty = true; }
   }
 
   clear() {
     this.data = { version: 1, created: Date.now(), adapters: this.data.adapters, days: {}, hours: {} };
     this.dirty = true;
     this.flush();
+    safeio.purgeBackups(this.file); // the user asked for it to be gone, so the backup copies go too
   }
 
   // Which adapter ids a selection covers: 'auto', 'all' or a specific id.

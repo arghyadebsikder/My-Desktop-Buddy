@@ -3,13 +3,16 @@
 const { screen } = require('electron');
 const native = require('./native');
 const desktop = require('./desktop');
+const style = require('./widget-style');
+const theme = require('./theme');
 
-const hooks = { saveOrder: null };
+const hooks = { saveOrder: null, saveStyle: null };
 const widgets = []; // { id, order, width, win, visible, place, bounds, hovered, hoverCbs, clickCbs, placeCbs, dragCbs }
 let core = {};
 let timer = null;
 let deskTimer = null;
 let busyHidden = false;
+const overlays = new Set(); // features that have a full-screen window up (blurred reminder, focus break)
 
 function getRect() {
   const d = screen.getPrimaryDisplay();
@@ -47,16 +50,19 @@ function startX() { return getRect().x + (Number(core.offsetX) || 0); }
 
 function layout() {
   const r = getRect();
+  style.setBarHeight(r.height);
   let x = r.x + (Number(core.offsetX) || 0);
   const gap = Number(core.widgetGap) || 0;
   const sorted = tbDrag ? tbDrag.seq : widgets.filter(w => !w.win.isDestroyed() && w.place !== 'desktop').sort(byRank);
   for (const w of sorted) {
     if (!w.visible) continue;
-    if (w.dragging) { x += w.width + gap; continue; } // follows the cursor while it is being dragged
-    const bounds = { x: Math.round(x), y: Math.round(r.y), width: Math.round(w.width), height: Math.round(r.height) };
+    const wd = style.px(w);
+    style.apply(w);
+    if (w.dragging) { x += wd + gap; continue; } // follows the cursor while it is being dragged
+    const bounds = { x: Math.round(x), y: Math.round(r.y), width: wd, height: Math.round(r.height) };
     w.bounds = bounds;
     w.win.setBounds(bounds);
-    x += w.width + gap;
+    x += wd + gap;
   }
   desktop.layout(widgets);
 }
@@ -93,13 +99,13 @@ function stepTaskbarDrag() {
   const r = getRect();
   const gap = Number(core.widgetGap) || 0;
   const startAt = r.x + (Number(core.offsetX) || 0);
-  const total = vis.reduce((n, o) => n + o.width + gap, 0) - gap;
-  const x = Math.round(Math.min(Math.max(d.ox + dx, startAt), startAt + total - w.width));
+  const total = vis.reduce((n, o) => n + style.px(o) + gap, 0) - gap;
+  const x = Math.round(Math.min(Math.max(d.ox + dx, startAt), startAt + total - style.px(w)));
   // Where would it land? Count the widgets whose slot centre lies to the left of the dragged centre.
   const others = vis.filter(o => o !== w);
   // Compare with where each widget sat when the drag began, so a small nudge never swaps two widgets.
   // A widget moves ahead of another once the dragged edge facing it passes that widget's centre.
-  const own = d.centres.get(w) ?? 0, left = x, right = x + w.width;
+  const own = d.centres.get(w) ?? 0, left = x, right = x + style.px(w);
   let idx = 0;
   for (const o of others) {
     const c = d.centres.get(o) ?? 0;
@@ -108,7 +114,7 @@ function stepTaskbarDrag() {
   const seq = others.slice(); seq.splice(idx, 0, w);
   d.seq = seq;
   layout();
-  w.bounds = { x, y: Math.round(r.y), width: Math.round(w.width), height: Math.round(r.height) };
+  w.bounds = { x, y: Math.round(r.y), width: style.px(w), height: Math.round(r.height) };
   w.win.setBounds(w.bounds);
 }
 
@@ -134,13 +140,50 @@ function endTaskbarDrag() {
   layout();
 }
 
+/* ---- Ctrl + drag a widget to resize it (taskbar and desktop) ---- */
+let rsz = null;
+let rszTimer = null;
+
+function startResize(w) {
+  if (rsz || !w.bounds) return;
+  const p = screen.getCursorScreenPoint();
+  rsz = { w, sx: p.x, sw: Math.max(20, w.bounds.width), s0: style.get(style.keyOf(w)).scale, last: style.get(style.keyOf(w)).scale };
+  w.suppressClickUntil = Date.now() + 600;
+  clearInterval(rszTimer);
+  rszTimer = setInterval(() => { try { stepResize(); } catch (e) { console.error(e); endResize(); } }, 40);
+}
+
+function stepResize() {
+  const d = rsz;
+  if (!d || d.w.win.isDestroyed()) return endResize();
+  if (!native.leftButtonDown()) return endResize();
+  const dx = screen.getCursorScreenPoint().x - d.sx;
+  const next = Math.min(style.maxFor(d.w.place), Math.max(style.MIN_SCALE, Math.round(d.s0 * (d.sw + dx) / d.sw / 5) * 5));
+  if (next === d.last) return;
+  d.last = next;
+  d.w.suppressClickUntil = Date.now() + 600;
+  if (hooks.saveStyle) hooks.saveStyle(style.keyOf(d.w), { scale: next });
+}
+
+function endResize() {
+  clearInterval(rszTimer); rszTimer = null;
+  const d = rsz; rsz = null;
+  if (!d) return;
+  d.w.suppressClickUntil = Date.now() + 500;
+  d.w.noHoverUntil = Date.now() + 700;
+  d.w.pressStartedInside = false;
+}
+
 function setHovered(w, inside) {
   if (inside === !!w.hovered) return;
   w.hovered = inside;
+  if (inside && w.group) w.group.active = w; // popups hang off the copy the cursor is on
   try { w.win.webContents.send('core:hover', inside); } catch {}
   for (const fn of w.hoverCbs || []) { try { fn(inside); } catch (e) { console.error(e); } }
 }
 desktop.init({ setHovered });
+// A theme flip makes the module pages repaint themselves; put each widget's own look back afterwards.
+theme.on('change', () => setTimeout(() => { for (const w of widgets) { style.reset(w); style.apply(w); } }, 400));
 
 // Hover is tracked from the cursor position instead of DOM mouse events: on Windows the taskbar
 // often sits above (or steals mouse input from) windows that overlap it, so mouseenter is unreliable.
@@ -154,6 +197,7 @@ function fireClick(w, source) {
   if (w.dragging || t < (w.suppressClickUntil || 0)) return;
   if (t - (w.lastClick || 0) < 400) return;
   w.lastClick = t;
+  if (w.group) w.group.active = w;
   for (const fn of w.clickCbs || []) { try { fn(source); } catch (e) { console.error(e); } }
 }
 
@@ -163,25 +207,34 @@ function trackHover() {
   const pressed = down === true && !wasDown;
   const released = down === false && wasDown;
   if (down !== null) wasDown = down;
-  let under; // top-level window under the cursor, looked up only when needed
   for (const w of widgets) {
-    if (w.win.isDestroyed() || w.dragging) continue;
-    if (down && w.hovered && !w.pressStartedInside) w.pressStartedInside = true;
+    if (w.win.isDestroyed() || w.dragging || (rsz && rsz.w === w)) continue;
+    if (down && w.pointed && !w.pressStartedInside) w.pressStartedInside = true;
     if (released) {
-      if (w.pressStartedInside && w.hovered) fireClick(w, 'native');
+      if (w.pressStartedInside && w.pointed) fireClick(w, 'native');
       w.pressStartedInside = false;
     }
     const b = w.bounds;
     let inside = !!b && w.visible && w.win.isVisible() &&
       p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
-    // A desktop widget can be covered by another window: only count the cursor when it is really on ours.
+    // A desktop widget is usually under other windows: only count the cursor when it is really on ours.
+    // Two independent checks, either one can rule it out: the real window order at the pointer, and which
+    // window Windows says is under the pointer.
     if (inside && w.place === 'desktop' && native.available) {
-      if (under === undefined) under = native.windowUnderCursor();
-      if (under && under !== (w.hwnd || (w.hwnd = native.hwndOf(w.win)))) inside = false;
+      const h = w.hwnd || (w.hwnd = native.hwndOf(w.win));
+      if (native.coveredAtCursor(h) === true || native.foreignAppUnderCursor() === true) inside = false;
     }
-    if (pressed && inside) { if (w.place === 'desktop') desktop.startPress(w); else startTaskbarPress(w); }
+    if (pressed && inside) {
+      if (native.ctrlDown()) startResize(w);
+      else if (w.place === 'desktop') desktop.startPress(w);
+      else startTaskbarPress(w);
+    }
+    w.pointed = inside;
+    // Hovering a desktop widget opens its panel only while the desktop is what you are using. With another
+    // app in front the panel stays shut (clicking a visible widget still works).
+    const armed = inside && (w.place !== 'desktop' || desktop.isActive() || !native.available);
     // Right after a drop, do not let the cursor resting on the widget reopen its popup.
-    setHovered(w, inside && Date.now() >= (w.noHoverUntil || 0));
+    setHovered(w, armed && Date.now() >= (w.noHoverUntil || 0));
   }
 }
 
@@ -196,7 +249,8 @@ function keepOnTop() {
     if (w.win.isDestroyed() || w.place === 'desktop') continue;
     if (!w.visible || busy) { if (w.win.isVisible()) w.win.hide(); continue; }
     if (!w.win.isVisible()) w.win.showInactive();
-    if (core.keepOnTop !== false) { w.win.setAlwaysOnTop(true, 'screen-saver'); w.win.moveTop(); }
+    // While a module shows a full-screen overlay the widgets stay put under it, instead of fighting it for the top spot (that flashes).
+    if (core.keepOnTop !== false && !overlays.size) { w.win.setAlwaysOnTop(true, 'screen-saver'); w.win.moveTop(); }
   }
   if (busy !== busyHidden) busyHidden = busy;
 }
@@ -218,6 +272,16 @@ function setPlace(w, place) {
 }
 
 module.exports = {
+  setOverlay(id, on) { if (on) overlays.add(id); else overlays.delete(id); },
+  // One line per widget for Settings > General > Check Windows features.
+  debugLines() {
+    const lines = [`taskbar z${native.taskbarZ()}`];
+    widgets.filter(w => !w.win.isDestroyed()).forEach(w => {
+      const b = w.bounds || {};
+      lines.push(`${w.id}/${w.place}: ${w.visible && w.win.isVisible() ? 'shown' : 'hidden'} at ${b.x},${b.y} ${b.width}x${b.height} z${native.zIndex(w.hwnd || (w.hwnd = native.hwndOf(w.win)))}`);
+    });
+    return lines;
+  },
   fireClick,
   entryFor: wc => widgets.find(w => !w.win.isDestroyed() && w.win.webContents === wc),
   getRect,
@@ -226,13 +290,16 @@ module.exports = {
   setPlace,
   isBusy: () => native.userState() === 'busy',
   userState: () => native.userState(),
-  setCore(c) { core = c || {}; desktop.setCore(core); layout(); },
+  setCore(c) { core = c || {}; style.setCore(core); desktop.setCore(core); layout(); },
+  style,
+  // Moves a desktop widget to a screen corner ('top-left' | 'top-right' | 'bottom-left' | 'bottom-right').
+  snapDesktop(id, corner) { const w = widgets.find(o => o.id === id && !o.win.isDestroyed()); if (!w) return false; desktop.snap(widgets, w, corner); layout(); return true; },
   hooks,
   rank,
   add(entry) {
     entry.place = entry.place === 'desktop' ? 'desktop' : 'taskbar';
     widgets.push(entry);
-    entry.win.webContents.on('did-finish-load', () => desktop.decorate(entry, true));
+    entry.win.webContents.on('did-finish-load', () => { desktop.decorate(entry, true); style.reset(entry); style.apply(entry); });
     entry.win.on('closed', () => { const i = widgets.indexOf(entry); if (i >= 0) widgets.splice(i, 1); layout(); });
     layout();
   },

@@ -37,7 +37,8 @@ const defaults = {
   lateEnabled: false,
   lateTime: '23:30',
   weekStart: 'mon',
-  retentionYears: 5,
+  retentionYears: 0, // 0 = keep forever
+  retentionMigrated: false,
 };
 
 const settingsSchema = [
@@ -77,7 +78,7 @@ const settingsSchema = [
   { key: 'weekStart', label: 'Week starts on', type: 'select', options: [
     { value: 'mon', label: 'Monday' }, { value: 'sun', label: 'Sunday' }, { value: 'sat', label: 'Saturday' }] },
   { key: 'retentionYears', label: 'Keep history for', type: 'select', options: [
-    { value: 1, label: '1 year' }, { value: 2, label: '2 years' }, { value: 3, label: '3 years' }, { value: 5, label: '5 years' }, { value: 10, label: '10 years' }] },
+    { value: 0, label: 'Forever (never delete)' }, { value: 1, label: '1 year' }, { value: 2, label: '2 years' }, { value: 3, label: '3 years' }, { value: 5, label: '5 years' }, { value: 10, label: '10 years' }] },
   { type: 'action', label: 'Pause or resume counting', button: 'Pause / resume', action: 'togglePauseSetting' },
   { type: 'action', label: 'Save the daily history as a spreadsheet (CSV)', button: 'Export…', action: 'exportCsv' },
   { type: 'action', label: 'Open the folder where history is saved', button: 'Open folder', action: 'openDataFolder' },
@@ -107,6 +108,13 @@ const iconCache = new Map(); // exe -> data URL ('' when there is none)
 const powerHandlers = [];
 
 const S = () => ({ ...defaults, ...(ctx.settings.get() || {}) });
+// Years of history to keep; 0 = forever. Older versions defaulted to 5 years: switch to "forever" once.
+function retention() {
+  const s = ctx.settings.get() || {};
+  if (!s.retentionMigrated) ctx.settings.set({ retentionYears: 0, retentionMigrated: true });
+  const n = Number(S().retentionYears);
+  return n > 0 ? n : 0;
+}
 const persisted = () => ctx.state.get() || {};
 const log = (...a) => { try { ctx.log(...a); } catch { /* ignore */ } };
 const startHour = () => Number(S().dayStartHour) || 0;
@@ -401,7 +409,7 @@ function init(c) {
   const st = persisted();
   pausedUntil = Number(st.pausedUntil) > Date.now() ? Number(st.pausedUntil) : 0;
   tracker = new Tracker(store, S, { ...(st.marks || {}) });
-  store.prune(Number(S().retentionYears) || 5, todayKey());
+  store.prune(retention(), todayKey());
   log('foreground app detection:', foreground.available ? 'on' : 'off');
 
   widget = ctx.createWidget({ width: WIDGET_WIDTH, html: path.join(__dirname, 'ui', 'widget.html') });
@@ -440,7 +448,7 @@ function init(c) {
 
   ctx.settings.onChange((all, keys) => {
     const k = new Set(keys || []);
-    if (k.has('retentionYears')) store.prune(Number(all.retentionYears) || 5, todayKey());
+    if (k.has('retentionYears')) store.prune(Number(all.retentionYears) > 0 ? Number(all.retentionYears) : 0, todayKey());
     if (k.has('breakEveryMin') || k.has('breakEnabled')) tracker.nextBreak = null;
     pushAll();
   });
@@ -474,9 +482,11 @@ function init(c) {
 
   tick();
   tickTimer = setInterval(tick, TICK_MS);
-  flushTimer = setInterval(() => store.flush(), 30_000);
-  pruneTimer = setInterval(() => store.prune(Number(S().retentionYears) || 5, todayKey()), 6 * 3600_000);
+  flushTimer = setInterval(() => store.flush(), 10_000);
+  pruneTimer = setInterval(() => store.prune(retention(), todayKey()), 6 * 3600_000);
 }
+
+function flush() { try { store && store.flush(); } catch { /* ignore */ } }
 
 function dispose() {
   disposed = true;
@@ -490,6 +500,6 @@ function dispose() {
 }
 
 module.exports = {
-  id: ID, name: 'Screen time', order: 40, defaults, settingsSchema, init, dispose,
+  id: ID, name: 'Screen time', order: 40, defaults, settingsSchema, init, dispose, flush,
   description: 'How long you really use the PC today, which apps take the time, week, month and year charts, break reminders and an optional daily limit.',
 };

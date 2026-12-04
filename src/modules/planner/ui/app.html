@@ -1,0 +1,40 @@
+<!doctype html>
+<html data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
+<title>Planner</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="rows.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4M8.5 15l2.3 2.3 4.7-4.8"/></svg>
+      <span>Planner</span>
+    </div>
+    <button class="btn primary newbtn" id="btnNew">+ New item</button>
+    <nav id="nav" aria-label="Views"></nav>
+    <div class="side-h">Types</div>
+    <div id="kinds" class="filters"></div>
+    <div id="tagsWrap"><div class="side-h">Tags</div><div id="tagsList" class="filters"></div></div>
+    <div class="side-foot"><button class="btn ghost sm" id="btnSettings">Planner settings</button></div>
+  </aside>
+  <main id="main">
+    <div class="toolbar" id="toolbar"></div>
+    <div id="content" class="scroll"></div>
+    <aside id="drawer" aria-label="Item editor"></aside>
+  </main>
+</div>
+<script src="../lib/dates.js"></script>
+<script src="../lib/recur.js"></script>
+<script src="../lib/reminders.js"></script>
+<script src="../lib/parse.js"></script>
+<script src="../lib/engine.js"></script>
+<script src="common.js"></script>
+<script src="editor.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

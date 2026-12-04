@@ -66,6 +66,20 @@ module.exports = {
       if (def) store.settings.set(id, { ...def });
       return store.settings.get(id);
     });
+    // Widget look (Settings > General > Features > Customize, and Ctrl+drag on a widget).
+    const saveStyle = (id, patch) => {
+      const all = { ...(store.settings.get('core').widgetStyle || {}) };
+      all[id] = { ...(all[id] || {}), ...patch };
+      store.settings.set('core', { widgetStyle: all });
+    };
+    taskbar.hooks.saveStyle = saveStyle;
+    ipcMain.handle('core:resetWidgetStyle', (_e, id) => {
+      const all = { ...(store.settings.get('core').widgetStyle || {}) };
+      delete all[id]; delete all[id + '@desktop'];
+      store.settings.set('core', { widgetStyle: all });
+      return store.settings.get('core').widgetStyle;
+    });
+    ipcMain.handle('core:snapDesktopWidget', (_e, id, corner) => taskbar.snapDesktop(id, corner));
     ipcMain.handle('core:info', () => ({ version: app.getVersion(), userData: app.getPath('userData') }));
     theme.on('change', t => {
       if (win && !win.isDestroyed()) {

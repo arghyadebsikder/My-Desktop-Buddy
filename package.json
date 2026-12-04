@@ -1,7 +1,7 @@
 {
   "name": "my-desktop-buddy",
   "productName": "My Desktop Buddy",
-  "version": "0.3.0",
+  "version": "0.3.4",
   "description": "My Desktop Buddy: a personal all-in-one Windows helper for the taskbar and desktop.",
   "main": "src/main.js",
   "author": "Arghya",
@@ -32,7 +32,8 @@
       "package.json"
     ],
     "asarUnpack": [
-      "node_modules/koffi/**/*"
+      "node_modules/koffi/**/*",
+      "node_modules/@koromix/**/*"
     ],
     "win": {
       "target": [

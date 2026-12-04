@@ -1,6 +1,11 @@
 const { fmtDur, fmtTime } = window.water;
 const liquid = document.getElementById('liquid'), mainEl = document.getElementById('main'), subEl = document.getElementById('sub');
 let snap = null;
+// A ring round the drop: it fills clockwise from the top as the next reminder gets closer and is full at the top
+// when it is time to drink. The water level inside the drop is today's progress towards the daily goal.
+const ring = window.Rings.make(document.getElementById('w'), { size: 36, rings: [{ r: 15.4, w: 3 }] });
+document.getElementById('w').prepend(ring.el);
+ring.center.append(document.querySelector('.drop'));
 
 function render() {
   if (!snap) return;
@@ -13,9 +18,11 @@ function render() {
   const due = !paused && snap.enabled && snap.nextAt <= t;
   cls.toggle('due', due);
   cls.toggle('paused', !!paused || !snap.enabled);
-  if (paused) frac = 0.55;
+  const goal = Math.max(1, snap.goal || 1);
+  const level = Math.min(1, Math.max(0, (snap.today || 0) / goal));
   // liquid surface y: 28 (empty) .. 3 (full)
-  liquid.style.transform = `translateY(${(3 + (1 - frac) * 25).toFixed(2)}px)`;
+  liquid.style.transform = `translateY(${(3 + (1 - level) * 25).toFixed(2)}px)`;
+  ring.set(0, { pct: (!snap.enabled || paused) ? 0 : due ? 100 : (1 - frac) * 100, level: due ? 'warn' : 'accent' });
 
   let main, sub = `${snap.today}/${snap.goal} today`;
   if (!snap.enabled) { main = 'Off'; }

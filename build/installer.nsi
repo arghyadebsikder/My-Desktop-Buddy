@@ -3,6 +3,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
+!include "WordFunc.nsh"
 !include "LogicLib.nsh"
 
 !define APP_NAME "My Desktop Buddy"
@@ -60,7 +61,7 @@ VIAddVersionKey "LegalCopyright" "${PUBLISHER}"
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "This installs ${APP_NAME} ${VERSION}, your all-in-one helper for the taskbar and desktop.$\r$\n$\r$\nIf the old Sidekick app is running, setup closes it. Your settings, water log and usage history carry over automatically.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "This installs ${APP_NAME} ${VERSION}, your all-in-one helper for the taskbar and desktop.$\r$\n$\r$\nIf the old Sidekick app is running, setup closes it. Your settings, water log and history stay safe: setup saves a copy first and never deletes them.$\r$\n$\r$\nClick Next to continue."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Start ${APP_NAME} now"
 !define MUI_FINISHPAGE_RUN_FUNCTION StartApp
@@ -73,18 +74,63 @@ VIAddVersionKey "LegalCopyright" "${PUBLISHER}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; Asks a running copy to save everything and close itself ("My Desktop Buddy.exe --quit"), then waits
+; up to ~12 s. Only versions from 0.3.1 understand --quit (older ones would just open Settings), so the
+; installed version is checked first. Whatever is still running afterwards is force-closed by KillApp.
+Function GracefulQuit
+  ${IfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+    Return
+  ${EndIf}
+  nsExec::Exec 'cmd /c tasklist /NH /FI "IMAGENAME eq ${APP_EXE}" | find /I "${APP_EXE}"'
+  Pop $R9
+  ${If} $R9 != 0
+    Return
+  ${EndIf}
+  ReadRegStr $R7 HKCU "${UNINST_KEY}" "DisplayVersion"
+  ${If} $R7 == ""
+    Return
+  ${EndIf}
+  ${VersionCompare} "$R7" "0.3.1" $R6
+  ${If} $R6 == 2
+    Return
+  ${EndIf}
+  Exec '"$INSTDIR\${APP_EXE}" --quit'
+  StrCpy $R8 0
+  ${Do}
+    Sleep 400
+    nsExec::Exec 'cmd /c tasklist /NH /FI "IMAGENAME eq ${APP_EXE}" | find /I "${APP_EXE}"'
+    Pop $R9
+    ${If} $R9 != 0
+      ${Break}
+    ${EndIf}
+    IntOp $R8 $R8 + 1
+    ${If} $R8 >= 30
+      ${Break}
+    ${EndIf}
+  ${Loop}
+FunctionEnd
+
 Function StartApp
   Exec '"$INSTDIR\${APP_EXE}"'
 FunctionEnd
 
 Function .onInit
   ; Close running copies so their files can be replaced: the old portable Sidekick and an older My Desktop Buddy.
+  ; The app is asked to save and close itself first, so no history is lost.
+  Call GracefulQuit
   !insertmacro KillApp onInit
 FunctionEnd
 
 Section "Install"
   ; Close it again right before copying: it may have been started while the setup pages were open.
+  Call GracefulQuit
   !insertmacro KillApp install
+  ; Safety copy of the user's data before anything changes: settings, water log, usage and screen time history.
+  ; The data itself lives in %APPDATA%\${APP_NAME}, outside the install folder, and is never touched by setup.
+  ${GetTime} "" "L" $0 $1 $2 $3 $4 $5 $6
+  CreateDirectory "$APPDATA\${APP_NAME}\backups\pre-install-$2$1$0-$4$5$6-v${VERSION}"
+  CopyFiles /SILENT "$APPDATA\${APP_NAME}\*.json" "$APPDATA\${APP_NAME}\backups\pre-install-$2$1$0-$4$5$6-v${VERSION}"
+  ClearErrors
   SetOutPath "$INSTDIR"
   ; The exe can stay locked for a moment (antivirus scan, slow shutdown). Wait for it; as a last resort
   ; move it out of the way, which Windows allows even for a file that is still open.
@@ -139,6 +185,13 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  ; Let a running copy save and close itself first.
+  nsExec::Exec 'cmd /c tasklist /NH /FI "IMAGENAME eq ${APP_EXE}" | find /I "${APP_EXE}"'
+  Pop $R9
+  ${If} $R9 == 0
+    Exec '"$INSTDIR\${APP_EXE}" --quit'
+    Sleep 2500
+  ${EndIf}
   !insertmacro KillApp uninstall
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   Delete "$DESKTOP\${APP_NAME}.lnk"
@@ -146,5 +199,9 @@ Section "Uninstall"
   DeleteRegValue HKCU "${APPROVED_KEY}" "${APP_NAME}"
   DeleteRegKey HKCU "${UNINST_KEY}"
   RMDir /r "$INSTDIR"
-  ; Settings and history in %APPDATA%\My Desktop Buddy are kept in case you install it again.
+  ; Settings and history in %APPDATA%\My Desktop Buddy are kept unless the user says otherwise (a silent
+  ; uninstall never deletes them).
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Your settings, water log and usage history are kept on this PC so they are there if you install ${APP_NAME} again.$\r$\n$\r$\nDelete them as well? This cannot be undone." /SD IDNO IDNO keepData
+    RMDir /r "$APPDATA\${APP_NAME}"
+  keepData:
 SectionEnd

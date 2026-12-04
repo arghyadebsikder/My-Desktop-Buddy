@@ -12,7 +12,7 @@ function buildMenu(openSettings) {
   }
   items.push(
     { label: 'Settings', click: () => openSettings() },
-    { label: 'Restart My Desktop Buddy', click: () => { app.relaunch(); app.exit(0); } },
+    { label: 'Restart My Desktop Buddy', click: () => { try { modules.hooks.flushAll && modules.hooks.flushAll('restart'); } catch {} app.relaunch(); app.exit(0); } },
     { label: 'Quit', click: () => app.quit() },
   );
   return Menu.buildFromTemplate(items);

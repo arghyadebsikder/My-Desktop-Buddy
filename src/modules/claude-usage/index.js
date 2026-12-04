@@ -10,7 +10,8 @@ const { BrowserWindow, Notification, screen, session, shell } = require('electro
 const { readCredentials } = require('./lib/credentials');
 const { fetchOAuthUsage, fetchWebUsage } = require('./lib/usage-api');
 const { LocalLogs } = require('./lib/local-logs');
-const { addSample, projectFiveHour } = require('./lib/insights');
+const { addSample, projectFiveHour, splitOld } = require('./lib/insights');
+const archive = require('./lib/archive');
 
 const ID = 'claude-usage';
 const PARTITION = 'persist:claude-usage';
@@ -272,7 +273,11 @@ async function refreshLive(force = false) {
   function success(limits, plan, source) {
     Object.assign(live, { limits, plan: plan || live.plan, source, fetchedAt: Date.now(), error: null, hint: null, backoffStep: 0, backoffUntil: 0 });
     const st = store();
-    saveStore({ history: addSample(st.history || [], limits), lastLimits: limits, lastFetchedAt: live.fetchedAt, lastSource: source, plan: live.plan });
+    let hist = addSample(st.history || [], limits);
+    // Samples older than 8 days are rolled up into the long-term archive first; they leave the live list only once saved.
+    const { old, live: recent } = splitOld(hist);
+    if (old.length >= 120) { try { archive.append(ctx.paths.userData, old); hist = recent; } catch (e) { log('archive failed', e); } }
+    saveStore({ history: hist, lastLimits: limits, lastFetchedAt: live.fetchedAt, lastSource: source, plan: live.plan });
   }
   function rateLimited(e) {
     live.backoffStep = Math.min(live.backoffStep + 1, 5);
@@ -479,10 +484,8 @@ function startWidgetWatch() {
   watchTimer = setInterval(() => {
     try {
       if (disposed || !widget || !widget.win || widget.win.isDestroyed()) return;
-      const b = widget.bounds();
-      if (!b) return;
-      const p = screen.getCursorScreenPoint();
-      const on = widget.win.isVisible() && p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+      // Ask core: it knows when another window is covering a desktop widget, a bare cursor check does not.
+      const on = typeof widget.isHovered === 'function' && widget.isHovered();
       if (on === was) return;
       was = on;
       clearTimeout(showTimer);
@@ -622,6 +625,8 @@ async function init(c) {
   ipc.handle('openSettings', () => { hidePopup(); ctx.openSettings(ID); });
   ipc.handle('openFolder', (p) => { if (typeof p === 'string' && p && logs.sessions && [...logs.sessions.values()].some((s) => s.cwd === p)) shell.openPath(p); });
   ipc.on('hover', (where, on) => {
+    // Core already reports hover (and knows when another app is in front); ignore the page's own events.
+    if (typeof widget.onHover === 'function') return;
     if (where === 'widget' && on) {
       clearTimeout(showTimer);
       showTimer = setTimeout(() => showPopup(false), 220);

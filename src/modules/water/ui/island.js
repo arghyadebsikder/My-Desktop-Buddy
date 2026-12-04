@@ -31,7 +31,7 @@ function fill(s) {
 function fit() {
   const width = Math.max(320, Math.min(560, (snap && snap.settings.islandWidth) || 400));
   island.style.width = width + 'px';
-  island.style.height = (sheet.open ? 236 : 190) + 'px';
+  island.style.height = (sheet.open ? 250 : 214) + 'px';
   island.style.borderRadius = '28px';
 }
 

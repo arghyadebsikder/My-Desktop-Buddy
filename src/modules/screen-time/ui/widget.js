@@ -5,6 +5,12 @@
   const w = $('w');
   let state = null;
 
+  // Two rings, filling clockwise from the top: the outer one is today's screen time against the daily limit,
+  // the inner one is how long you have been going without a break. Whichever is not set up is left out.
+  const ring = window.Rings.make($('ringWrap'), { size: 38, rings: [{ r: 16.6, w: 3.2 }, { r: 11.4, w: 3.2 }] });
+  ring.center.append(document.querySelector('.mon'));
+  ring.el.append($('dot'));
+
   U.applyTheme(api.theme);
   api.onTheme((t) => U.applyTheme(t));
 
@@ -21,6 +27,7 @@
     w.dataset.levelTop = s.limitSec && state.todaySec >= s.limitSec ? 'crit' : '';
 
     let ratio = 0, text = '', lvl = 'ok';
+    const off = st === 'paused' || st === 'locked' || st === 'asleep' || st === 'idle';
     if (st === 'paused') { text = 'Paused'; lvl = 'none'; }
     else if (st === 'locked') { text = 'Locked'; lvl = 'none'; }
     else if (st === 'asleep') { text = 'Asleep'; lvl = 'none'; }
@@ -35,8 +42,13 @@
       } else if (!text) { text = `${U.dur(state.sessionSec)} in a row`; ratio = 0; }
     }
     w.dataset.level = lvl;
-    $('bar').style.width = Math.min(100, Math.max(0, ratio * 100)) + '%';
     $('l2').textContent = text;
+
+    const series = [];
+    if (s.limitSec) { const r = state.todaySec / s.limitSec; series.push({ pct: r * 100, level: off ? 'none' : level(r, (s.limitWarnPct || 80) / 100) }); }
+    if (s.breakEnabled && s.breakSec) { const r = state.sessionSec / s.breakSec; series.push({ pct: r * 100, level: off ? 'none' : level(r, 0.75) }); }
+    ring.set(0, series[0] || { pct: 0, level: 'none' });
+    if (series[1]) { ring.hide(1, false); ring.set(1, series[1]); } else ring.hide(1, true);
   }
 
   api.on('state', (s) => { state = s; if (s && s.theme) U.applyTheme(s.theme); render(); });

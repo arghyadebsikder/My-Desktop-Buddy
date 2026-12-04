@@ -42,25 +42,13 @@ html, body {
 .w:hover, .w.hovered { background: var(--hover); }
 .w:active { background: var(--press); }
 
-.ring-wrap { position: relative; width: 30px; height: 30px; flex: none; }
-.ring { width: 30px; height: 30px; transform: rotate(-90deg); }
-.ring circle { fill: none; stroke-width: 3.4; }
-.track { stroke: var(--track); }
-.arc {
-  stroke: var(--ok); stroke-linecap: round;
-  transition: stroke-dasharray 600ms cubic-bezier(.2,.8,.2,1), stroke 300ms ease;
-}
-.w[data-level="warn"] .arc { stroke: var(--warn); }
-.w[data-level="crit"] .arc { stroke: var(--crit); }
-.w[data-level="none"] .arc { stroke: var(--idle); }
-.pct {
-  position: absolute; inset: 0; display: grid; place-items: center;
-  font: 600 10px/1 "Segoe UI Variable Small", "Segoe UI", system-ui, sans-serif;
-  font-variant-numeric: tabular-nums; letter-spacing: -0.2px;
-}
-.pct.small { font-size: 8.5px; }
+.ring-wrap { position: relative; flex: none; display: grid; place-items: center; }
+.rings .rc { font-size: 10px; }
+.rings .rc.small { font-size: 8px; }
+.w[data-level="warn"] .rc { color: var(--warn); }
+.w[data-level="crit"] .rc { color: var(--crit); }
 .live {
-  position: absolute; right: -1px; top: -1px; width: 8px; height: 8px; border-radius: 50%;
+  position: absolute; right: -3px; top: -3px; z-index: 2; width: 8px; height: 8px; border-radius: 50%;
   background: var(--accent); box-shadow: 0 0 0 2px rgba(0,0,0,.35);
   animation: pulse 1.6s ease-in-out infinite;
 }
@@ -74,10 +62,6 @@ html, body {
 }
 .ico { color: var(--muted); font-size: 11px; font-weight: 400; }
 .l2 { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.mini { width: 42px; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; flex: none; }
-.mini-fill { display: block; height: 100%; width: 0; border-radius: 2px; background: var(--ok); transition: width 600ms cubic-bezier(.2,.8,.2,1); }
-.mini-fill.warn { background: var(--warn); }
-.mini-fill.crit { background: var(--crit); }
 .l2t { color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
 .w.single .l2 { display: none; }
 .w.single .l1 { font-size: 13px; }

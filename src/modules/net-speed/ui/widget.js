@@ -9,6 +9,27 @@
   let online = true;
   const pts = []; // [down, up]
   let lastSentWidth = 0;
+  let capNow = null;
+
+  // Ring: fills clockwise from the top as the connection gets busier (against the busiest of the last readings).
+  // With a monthly data limit, the outer ring is the share of the limit used and the activity ring sits inside it.
+  const ring = window.Rings.make(w, { size: 36, rings: [{ r: 15.4, w: 3 }, { r: 10.4, w: 3 }] });
+  w.prepend(ring.el);
+  ring.center.innerHTML = '<svg viewBox="0 0 14 12" aria-hidden="true"><path d="M4 1.5v9M1.2 7.8L4 10.6l2.8-2.8M10 10.5v-9M7.2 4.2L10 1.4l2.8 2.8"/></svg>';
+  function drawRing(cur) {
+    const busiest = Math.max(256 * 1024, ...pts.map((p) => Math.max(p[0], p[1])));
+    const now = Math.max(cur ? cur.down : 0, cur ? cur.up : 0);
+    const act = { pct: Math.min(100, (now / busiest) * 100), level: 'accent' };
+    if (capNow) {
+      const lvl = capNow.pct >= 100 ? 'crit' : capNow.pct >= capNow.warn ? 'warn' : 'accent';
+      ring.set(0, { pct: capNow.pct, level: lvl });
+      ring.hide(1, false);
+      ring.set(1, act);
+    } else {
+      ring.set(0, act);
+      ring.hide(1, true);
+    }
+  }
 
   F.applyTheme(api.theme);
   api.onTheme((t) => { F.applyTheme(t); drawSpark(); });
@@ -27,6 +48,7 @@
     w.dataset.graph = s.widgetGraph || 'behind';
     w.dataset.color = s.widgetColorMode || 'icons';
     w.dataset.labels = s.widgetLabels || 'arrows';
+    w.dataset.ring = s.widgetRing === false ? 'off' : 'on';
     const L = w.dataset.layout;
     $('rowDown').hidden = !(L === 'stacked' || L === 'inline' || L === 'down');
     $('rowUp').hidden = !(L === 'stacked' || L === 'inline' || L === 'up');
@@ -46,9 +68,10 @@
     for (const el of document.querySelectorAll('.num')) el.style.minWidth = numW + 'px';
     for (const el of document.querySelectorAll('.unit')) el.style.minWidth = unitW + 'px';
     requestAnimationFrame(() => {
-      const rows = $('rows').getBoundingClientRect().width;
+      const rows = $('rows').offsetWidth + 1; // layout width: not affected by the widget size scaling
       const side = set.widgetGraph === 'side' ? 40 + 10 : 0;
-      const width = Math.ceil(rows + side + 10 + 12 + 4); // padding + body margin
+      const ringW = w.dataset.ring === 'off' ? 0 : 46; // ring + gap
+      const width = Math.ceil(rows + side + ringW + 10 + 12 + 4); // padding + body margin
       if (Math.abs(width - lastSentWidth) > 1) { lastSentWidth = width; api.send('setWidth', width); }
       resizeCanvas();
     });
@@ -119,10 +142,14 @@
     g.globalAlpha = 1;
   }
 
+  let lastCur = null;
   api.on('tick', (cur) => {
+    if (cur.cap !== undefined) capNow = cur.cap;
+    lastCur = cur;
     pts.push([cur.down, cur.up]);
     while (pts.length > SPARK_N) pts.shift();
     render(cur);
+    drawRing(cur);
     drawSpark();
   });
   api.on('state', (s) => {
@@ -130,7 +157,7 @@
     if (s.theme) F.applyTheme(s.theme);
     online = s.online;
     applySettings(s.settings);
-    if (s.current) render(s.current);
+    if (s.current) { render(s.current); drawRing(s.current); }
     drawSpark();
   });
   api.invoke('getState').then((s) => {

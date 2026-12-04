@@ -5,11 +5,12 @@ const path = require('path');
 const fs = require('fs');
 
 const MIN = 60_000;
-const DAY_KEEP = 90; // days of history to keep
+// The drink log is never trimmed: it only changes when you add a glass or press Undo.
 const ui = f => path.join(__dirname, 'ui', f);
 
 let ctx, s, widget, island, panel, focusWins = [];
 let tick = null, pushTimer = null, nudgeTimer = null, focusGuard = null, toTopTimer = null;
+let overlayTimer = null;
 let islandOpening = false, islandReason = null, backdropWins = [], backdropShots = null, blockedPolls = 0, lastBlockedAt = 0;
 let islandOpenedAt = 0, panelHiddenAt = 0, islandRect = null, islandMousePoll = null, islandIgnoring = null;
 
@@ -155,7 +156,7 @@ function setNext(ms, extra = {}) { ctx.state.set({ nextAt: ms, nextFrom: now(), 
 
 function logDrink() {
   const t = now();
-  const L = log().filter(e => e.t > t - DAY_KEEP * 24 * 60 * MIN);
+  const L = log().slice();
   L.push({ t, ml: s.glassMl });
   ctx.state.set({ log: L, lastDrinkAt: t, nextAt: t + s.intervalMinutes * MIN, nextFrom: t, snoozed: false });
   push();
@@ -239,7 +240,7 @@ function islandBounds() {
   // The island drops down from just under the taskbar (or rises just above a bottom taskbar),
   // lined up with the drop, so it never covers the taskbar or the other widgets.
   const onTaskbar = widget && widget.place() === 'taskbar';
-  const wb = onTaskbar ? widget.bounds() : { x: ctx.taskbar.startX(), y: r.y, width: s.showCountdown ? 104 : 52, height: r.height };
+  const wb = onTaskbar ? widget.bounds() : { x: ctx.taskbar.startX(), y: r.y, width: s.showCountdown ? 120 : 52, height: r.height };
   const disp = screen.getDisplayMatching({ x: wb.x, y: wb.y, width: wb.width, height: wb.height });
   const wa = disp.workArea;
   const edge = r.edge === 'bottom' ? 'bottom' : 'top';
@@ -557,6 +558,10 @@ module.exports = {
   init(c) {
     ctx = c;
     s = ctx.settings.get();
+    // Tell core while our full-screen windows are up, so the taskbar widgets do not fight them for the top spot.
+    overlayTimer = setInterval(() => {
+      try { ctx.taskbar.setOverlay(!!(focusWins.length || islandOpening || backdropWins.length || (island && !island.isDestroyed() && island.isVisible()))); } catch { /* ignore */ }
+    }, 120);
     ctx.settings.onChange((all, keys) => {
       s = all;
       if (keys.includes('intervalMinutes')) {
@@ -564,7 +569,7 @@ module.exports = {
         const base = S.lastDrinkAt || now();
         if (!S.snoozed) ctx.state.set({ nextAt: Math.max(now() + MIN, base + s.intervalMinutes * MIN), nextFrom: base });
       }
-      if (keys.includes('showCountdown')) widget.setWidth(s.showCountdown ? 104 : 52);
+      if (keys.includes('showCountdown')) widget.setWidth(s.showCountdown ? 120 : 52);
       push();
     });
 
@@ -573,7 +578,7 @@ module.exports = {
     if (!S.nextAt) ctx.state.set({ nextAt: now() + s.intervalMinutes * MIN, nextFrom: now() });
     else if (S.nextAt < now() - 30 * MIN) ctx.state.set({ nextAt: now() + 2 * MIN, nextFrom: now(), snoozed: false });
 
-    widget = ctx.createWidget({ width: s.showCountdown ? 104 : 52, html: ui('widget.html') });
+    widget = ctx.createWidget({ width: s.showCountdown ? 120 : 52, html: ui('widget.html') });
 
     ctx.ipc.handle('getState', () => snapshot());
     widget.onClick(() => togglePanel());
@@ -621,6 +626,7 @@ module.exports = {
 
   // Runs when My Desktop Buddy quits or the Water feature is turned off in Settings. Core closes the windows.
   dispose() {
+    clearInterval(overlayTimer); try { ctx.taskbar.setOverlay(false); } catch { /* ignore */ }
     clearInterval(tick); clearInterval(pushTimer); clearInterval(nudgeTimer); clearInterval(islandMousePoll);
     clearInterval(toTopTimer); clearTimeout(focusGuard); clearTimeout(panelShowT); stopLeavePoll();
     powerMonitor.removeListener('unlock-screen', onUnlock);

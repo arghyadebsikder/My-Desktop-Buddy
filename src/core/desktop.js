@@ -5,6 +5,7 @@
 const { screen } = require('electron');
 const native = require('./native');
 const store = require('./settings');
+const style = require('./widget-style');
 
 const HEIGHT = 58;   // card height; a little taller than the taskbar for breathing room
 const PAD_X = 6;     // extra room on each side of the widget inside the card
@@ -15,6 +16,7 @@ let showDesktop = false;
 let drag = null;
 let dragTimer = null;
 let lastRestack = 0;
+let deskActive = false; // the desktop is what the user is working with (not another app)
 let hooks = { setHovered: () => {} };
 
 // Window classes that can take focus without "Show desktop" ending (taskbar, Start, Alt+Tab...).
@@ -27,20 +29,25 @@ const NEUTRAL = new Set([
 const CSS = `
 html[data-place="desktop"] { --sk-card: rgba(30, 33, 37, .84); --sk-card-line: rgba(255, 255, 255, .09); }
 html[data-place="desktop"][data-theme="light"] { --sk-card: rgba(250, 251, 252, .88); --sk-card-line: rgba(0, 0, 0, .09); }
+/* The card is drawn by a pseudo-element, not by <body>: a body background can be handed up to the page
+   itself (the CSS "background propagation" rule), and then it fills the whole window with square corners. */
 html[data-place="desktop"] body {
-  background: var(--sk-card) !important;
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 1px var(--sk-card-line);
+  background: transparent !important;
+  box-shadow: none !important;
   padding: 4px ${PAD_X}px !important;
   height: 100%;
   overflow: hidden;
+}
+html[data-place="desktop"]::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: var(--sk-card); border-radius: 12px; box-shadow: inset 0 0 0 1px var(--sk-card-line);
 }`;
 
 const isDesktop = w => w.place === 'desktop';
 const alive = w => w.win && !w.win.isDestroyed();
 const hwnd = w => (w.hwnd || (w.hwnd = native.hwndOf(w.win)));
 
-function size(w) { return { width: Math.round(w.width + PAD_X * 2), height: HEIGHT }; }
+function size(w) { return style.deskSize(w); }
 
 function positions() { return (store.state.get('core').desktopPos) || {}; }
 function savePos(id, pos) { store.state.set('core', { desktopPos: { ...positions(), [id]: pos } }); }
@@ -100,8 +107,26 @@ function layout(all) {
   }
 }
 
+// Puts a widget in a corner of the main screen, below/above any desktop widget already there.
+function snap(all, w, corner) {
+  const a = screen.getPrimaryDisplay().workArea;
+  const s = size(w);
+  const right = corner.endsWith('right'), bottom = corner.startsWith('bottom');
+  const others = all.filter(o => o !== w && alive(o) && isDesktop(o) && o.bounds).map(o => o.bounds);
+  let r;
+  for (let i = 0; i < 20; i++) {
+    const x = right ? a.x + a.width - s.width - MARGIN : a.x + MARGIN;
+    const y = bottom ? a.y + a.height - s.height - MARGIN - i * (HEIGHT + 14) : a.y + MARGIN + i * (HEIGHT + 14);
+    r = clampToDisplay({ x, y, ...s });
+    if (!others.some(o => overlaps(o, r))) break;
+  }
+  w.bounds = r;
+  savePos(w.id, { x: r.x, y: r.y });
+}
+
 function place(w, r) {
   w.bounds = r;
+  style.apply(w);
   if (!w.visible) return;
   const cur = w.win.getBounds();
   if (cur.x !== r.x || cur.y !== r.y || cur.width !== r.width || cur.height !== r.height) w.win.setBounds(r);
@@ -120,32 +145,48 @@ function decorate(w, loaded) {
 function stack(w) {
   if (!alive(w) || !isDesktop(w) || !w.visible) return;
   if (showDesktop) {
-    w.win.setAlwaysOnTop(true, 'floating');
+    if (!w.win.isAlwaysOnTop()) w.win.setAlwaysOnTop(true, 'floating');
   } else {
     if (w.win.isAlwaysOnTop()) w.win.setAlwaysOnTop(false);
-    native.sendToBottom(hwnd(w));
+    const h = hwnd(w);
+    if (!native.isAboveDesktop(h)) native.sendAboveDesktop(h);
   }
 }
 
-// Called about 3 times a second.
+// Called about 4 times a second.
 function tick(all) {
   const list = all.filter(w => alive(w) && isDesktop(w));
-  if (!list.length) { showDesktop = false; return; }
+  if (!list.length) { showDesktop = false; deskActive = false; return; }
+  // Is the desktop what you see? Judged from the real window order first (that also works after the
+  // taskbar's Show desktop button, which leaves focus on the taskbar), from keyboard focus as a fallback.
+  const showing = native.desktopShowing();
   const fg = native.foreground();
+  let sd = showDesktop;
+  if (showing !== null) sd = showing;
+  else if (fg && !fg.own && !NEUTRAL.has(fg.cls)) sd = !!fg.desktop;
   let changed = false;
-  if (fg && !fg.own && !NEUTRAL.has(fg.cls)) {
-    const sd = !!fg.desktop;
-    if (sd !== showDesktop) { showDesktop = sd; changed = true; }
+  if (sd !== showDesktop) { showDesktop = sd; changed = true; }
+  // "Active" = hovering the desktop widgets may open their panels: the desktop is showing, or you clicked on it.
+  // While another app is in front, hovering is ignored (a click on a visible widget still works).
+  let active = deskActive;
+  if (showing === true) active = true;
+  else if (fg && !fg.own && fg.desktop) active = true;
+  else if (fg && !fg.own && !NEUTRAL.has(fg.cls)) active = false;
+  else if (!fg && showing === false) active = false;
+  if (active !== deskActive) {
+    deskActive = active;
+    // Another app took over: close any panel that is open from a desktop widget.
+    if (!active) for (const w of list) { for (const fn of w.dragCbs || []) { try { fn('dismiss'); } catch (e) { console.error(e); } } }
   }
   const now = Date.now();
-  const periodic = now - lastRestack > 3000;
+  const periodic = now - lastRestack > 1000;
   for (const w of list) {
     if (!w.visible) { if (w.win.isVisible()) w.win.hide(); continue; }
     // Show desktop can minimise or hide every window; bring ours straight back.
     if (w.win.isMinimized()) { w.win.restore(); changed = true; }
     if (!w.win.isVisible()) { w.win.showInactive(); changed = true; }
-    // Re-assert "behind everything" now and then; only raise on an actual Show desktop change.
-    if (changed || (periodic && !showDesktop)) stack(w);
+    // Keep it just above the desktop (or on top while the desktop is showing). Cheap when nothing moved.
+    if (changed || periodic) stack(w);
   }
   if (periodic) lastRestack = now;
 }
@@ -168,7 +209,7 @@ function stepDrag() {
   const p = screen.getCursorScreenPoint();
   const dx = p.x - d.sx, dy = p.y - d.sy;
   if (!d.moved) {
-    if (core.desktopLocked || Math.abs(dx) + Math.abs(dy) < 5) return;
+    if (core.desktopLocked || style.get(style.keyOf(d.w)).locked || Math.abs(dx) + Math.abs(dy) < 5) return;
     d.moved = true;
     d.w.dragging = true;
     hooks.setHovered(d.w, false);
@@ -201,10 +242,12 @@ module.exports = {
   init(h) { hooks = { ...hooks, ...h }; },
   setCore(c) { core = c || {}; },
   layout,
+  snap,
   decorate,
   stack,
   tick,
   startPress,
   isDragging: () => !!(drag && drag.moved),
+  isActive: () => deskActive,
   resetPositions() { store.state.set('core', { desktopPos: {} }); },
 };

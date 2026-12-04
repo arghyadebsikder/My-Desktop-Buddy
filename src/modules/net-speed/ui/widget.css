@@ -72,3 +72,10 @@ html, body {
 .row.idle .num { opacity: .5; }
 .w.offline .num { opacity: .5; }
 .w[data-layout="down"] .rows, .w[data-layout="up"] .rows, .w[data-layout="total"] .rows { --fs-boost: 1; }
+
+/* ring */
+.w .rings { z-index: 1; --ok: var(--down); --accent: var(--down); --warn: #f2b45a; --crit: #f2705f; --track: color-mix(in srgb, var(--fg) 14%, transparent); position: relative; }
+.w[data-ring="off"] .rings { display: none; }
+.rings .rc { color: var(--muted); }
+.rings .rc svg { width: 13px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.w.offline .rings { opacity: .45; }

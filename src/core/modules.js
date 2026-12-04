@@ -41,7 +41,7 @@ function makeWindow(opts = {}) {
 // { enabled, place } for a feature, from the core settings.
 function featureConf(id) {
   const f = ((store.settings.get('core').features) || {})[id] || {};
-  return { enabled: f.enabled !== false, place: f.place === 'desktop' ? 'desktop' : 'taskbar' };
+  return { enabled: f.enabled !== false, place: f.place === 'desktop' ? 'desktop' : f.place === 'both' ? 'both' : 'taskbar' };
 }
 
 function createContext(mod, res) {
@@ -69,50 +69,77 @@ function createContext(mod, res) {
     paths: { userData: app.getPath('userData'), module: path.join(ROOT, id) },
     theme: () => theme.current(),
     onTheme: cb => { theme.on('change', cb); res.themeCbs.push(cb); },
-    taskbar: { getRect: () => taskbar.getRect(), startX: () => taskbar.startX(), isBusy: () => taskbar.isBusy(), userState: () => taskbar.userState() },
+    taskbar: { setOverlay: on => taskbar.setOverlay(id, !!on), getRect: () => taskbar.getRect(), startX: () => taskbar.startX(), isBusy: () => taskbar.isBusy(), userState: () => taskbar.userState() },
     createWindow: opts => track(makeWindow(opts)),
+    // One widget per feature. When the feature's place is 'both' there are two windows showing the
+    // same page, one on the taskbar and one on the desktop; the module still sees a single handle:
+    // ctx.send(widget.win, ...) reaches both, the callbacks fire for both, and bounds()/place()/
+    // popupBounds() describe the copy the user last pointed at.
     createWidget({ width = 100, html, query, ...rest } = {}) {
-      const place = featureConf(id).place;
-      const win = track(makeWindow({
-        html, query,
-        width, height: 48,
-        frame: false, transparent: true, resizable: false, movable: false,
-        minimizable: false, maximizable: false, fullscreenable: false,
-        skipTaskbar: true, alwaysOnTop: place === 'taskbar', focusable: false, hasShadow: false,
-        ...rest,
-      }));
-      if (place === 'taskbar') win.setAlwaysOnTop(true, 'screen-saver');
-      const entry = {
-        id, order: mod.order || 100, width, win, visible: true, place, bounds: null, hovered: false,
-        hoverCbs: [], clickCbs: [], placeCbs: [], dragCbs: [],
+      const group = { id, entries: [], active: null, width, visible: true, hoverCbs: [], clickCbs: [], placeCbs: [], dragCbs: [] };
+      const spawn = place => {
+        const win = track(makeWindow({
+          html, query,
+          width, height: 48,
+          frame: false, transparent: true, resizable: false, movable: false,
+          minimizable: false, maximizable: false, fullscreenable: false,
+          skipTaskbar: true, alwaysOnTop: place === 'taskbar', focusable: false, hasShadow: false,
+          ...rest,
+        }));
+        if (place === 'taskbar') win.setAlwaysOnTop(true, 'screen-saver');
+        const entry = {
+          id, order: mod.order || 100, width: group.width, win, visible: group.visible, place, bounds: null, hovered: false, group,
+          hoverCbs: group.hoverCbs, clickCbs: group.clickCbs, placeCbs: group.placeCbs, dragCbs: group.dragCbs,
+        };
+        group.entries.push(entry);
+        win.once('ready-to-show', () => taskbar.reveal(entry));
+        win.on('closed', () => { const i = group.entries.indexOf(entry); if (i >= 0) group.entries.splice(i, 1); if (group.active === entry) group.active = null; });
+        taskbar.add(entry);
+        // The module only listens on its first window for "page loaded"; give it the same signal for a copy.
+        if (group.entries.length > 1) win.webContents.on('did-finish-load', () => { try { group.entries[0].win.webContents.emit('did-finish-load'); } catch {} });
+        return entry;
       };
-      res.widget = entry;
-      win.once('ready-to-show', () => taskbar.reveal(entry));
-      taskbar.add(entry);
+      const first = spawn(featureConf(id).place === 'desktop' ? 'desktop' : 'taskbar');
+      const live = () => group.entries.filter(e => !e.win.isDestroyed());
+      const cur = () => (group.active && !group.active.win.isDestroyed() ? group.active : first);
+      // 'taskbar' | 'desktop' | 'both'
+      group.setPlace = place => {
+        const copy = live().find(e => e !== first);
+        if (place === 'both') {
+          taskbar.setPlace(first, 'taskbar');
+          if (!copy) { spawn('desktop'); taskbar.layout(); for (const fn of group.placeCbs) { try { fn('both'); } catch (e) { console.error(e); } } }
+        } else {
+          if (copy) { try { copy.win.destroy(); } catch {} for (const fn of group.placeCbs) { try { fn(place); } catch (e) { console.error(e); } } }
+          taskbar.setPlace(first, place);
+        }
+      };
+      res.group = group;
+      res.widget = first;
       widget = {
-        win,
-        setWidth(px) { entry.width = Math.max(16, Math.round(px)); taskbar.layout(); },
-        show() { entry.visible = true; taskbar.layout(); win.showInactive(); taskbar.reveal(entry); },
-        hide() { entry.visible = false; win.hide(); taskbar.layout(); },
-        bounds: () => entry.bounds || win.getBounds(),
-        // 'taskbar' or 'desktop'.
-        place: () => entry.place,
-        // fn(place) after the user moves this widget between the taskbar and the desktop.
-        onPlace(fn) { entry.placeCbs.push(fn); },
+        win: first.win,
+        setWidth(px) { group.width = Math.max(16, Math.round(px)); for (const e of live()) e.width = group.width; taskbar.layout(); },
+        show() { group.visible = true; for (const e of live()) { e.visible = true; } taskbar.layout(); for (const e of live()) { e.win.showInactive(); taskbar.reveal(e); } },
+        hide() { group.visible = false; for (const e of live()) { e.visible = false; e.win.hide(); } taskbar.layout(); },
+        bounds: () => cur().bounds || cur().win.getBounds(),
+        // 'taskbar' or 'desktop': the copy the user last pointed at when it is on both.
+        place: () => cur().place,
+        // fn(place) after the user moves this widget between the taskbar and the desktop (or turns on "both").
+        onPlace(fn) { group.placeCbs.push(fn); },
         // fn('start' | 'end') while the user drags a desktop widget. Hide popups on 'start'.
-        onDrag(fn) { entry.dragCbs.push(fn); },
+        onDrag(fn) { group.dragCbs.push(fn); },
         // fn(true) when the cursor enters the widget, fn(false) when it leaves. Works even when
         // the taskbar is swallowing mouse events. Renderers also get window.app.on('core:hover', on => ...).
-        onHover(fn) { entry.hoverCbs.push(fn); return () => { const i = entry.hoverCbs.indexOf(fn); if (i >= 0) entry.hoverCbs.splice(i, 1); }; },
-        isHovered: () => entry.hovered,
+        onHover(fn) { group.hoverCbs.push(fn); return () => { const i = group.hoverCbs.indexOf(fn); if (i >= 0) group.hoverCbs.splice(i, 1); }; },
+        isHovered: () => live().some(e => e.hovered),
         // fn() on a left click. Fires from the DOM click or, when the taskbar swallows it, from the
         // native mouse-button watcher; never twice for the same press, and not after a drag.
-        onClick(fn) { entry.clickCbs.push(fn); return () => { const i = entry.clickCbs.indexOf(fn); if (i >= 0) entry.clickCbs.splice(i, 1); }; },
+        onClick(fn) { group.clickCbs.push(fn); return () => { const i = group.clickCbs.indexOf(fn); if (i >= 0) group.clickCbs.splice(i, 1); }; },
         // Where to put a popup of the given size so it hangs off this widget: below/above the
         // taskbar for taskbar widgets, below (or above, near the bottom of the screen) desktop widgets.
         // Returns { x, y, width, height, edge } where edge is 'top' when the popup opens downwards.
         popupBounds(pw, ph, gap = 6) {
-          const wb = entry.bounds || win.getBounds();
+          const entry = cur();
+          const wb = entry.bounds || entry.win.getBounds();
           const wa = screen.getDisplayMatching(wb).workArea;
           const h = Math.round(Math.min(ph, wa.height - 16));
           const x = Math.min(Math.max(wa.x + 8, wb.x - 8), wa.x + wa.width - pw - 8);
@@ -129,6 +156,8 @@ function createContext(mod, res) {
           return { x: Math.round(x), y: Math.round(y), width: pw, height: h, edge };
         },
       };
+      const want = featureConf(id).place;
+      if (want === 'both') group.setPlace('both');
       return widget;
     },
     widgetBounds: () => (widget ? widget.bounds() : null),
@@ -136,7 +165,15 @@ function createContext(mod, res) {
       handle: (name, fn) => { ipcMain.removeHandler(ch(name)); ipcMain.handle(ch(name), (e, ...a) => fn(...a, e)); res.handles.push(ch(name)); },
       on: (name, fn) => { const f = (e, ...a) => fn(...a, e); ipcMain.on(ch(name), f); res.listeners.push([ch(name), f]); },
     },
-    send: (win, name, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch(name), data); },
+    send: (win, name, data) => {
+      if (!win || win.isDestroyed()) return;
+      win.webContents.send(ch(name), data);
+      // A widget shown on the taskbar and the desktop: the copy gets the same message.
+      const g = res.group;
+      if (g && g.entries.length > 1 && g.entries[0].win === win) {
+        for (const e of g.entries.slice(1)) if (!e.win.isDestroyed()) e.win.webContents.send(ch(name), data);
+      }
+    },
     broadcast: (name, data) => {
       for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(ch(name), data);
     },
@@ -186,6 +223,7 @@ function stop(f) {
   for (const w of [...res.windows]) { try { if (!w.isDestroyed()) w.destroy(); } catch {} }
   const i = loaded.findIndex(l => l.mod === mod);
   if (i >= 0) loaded.splice(i, 1);
+  taskbar.setOverlay(f.id, false);
   Object.assign(f, { active: false, ctx: null, res: null });
   taskbar.layout();
   console.log(`[core] module stopped: ${f.id}`);
@@ -199,7 +237,7 @@ module.exports = {
   // Every feature found on disk, running or not, for the Features list in Settings.
   features() {
     const order = store.settings.get('core').order;
-    return registry.slice().sort((a, b) => taskbar.rank(order, a.id, a.order) - taskbar.rank(order, b.id, b.order)).map(f => ({ id: f.id, name: f.name, description: f.description, ...featureConf(f.id), active: !!f.active }));
+    return registry.slice().sort((a, b) => taskbar.rank(order, a.id, a.order) - taskbar.rank(order, b.id, b.order)).map(f => ({ id: f.id, name: f.name, description: f.description, ...featureConf(f.id), active: !!f.active, style: taskbar.style.get(f.id), styleDesktop: taskbar.style.get(f.id + '@desktop'), compactable: taskbar.style.supportsCompact(f.id) }));
   },
   loadAll() {
     const dirs = fs.existsSync(ROOT) ? fs.readdirSync(ROOT, { withFileTypes: true }).filter(d => d.isDirectory()) : [];
@@ -223,8 +261,10 @@ module.exports = {
       const conf = featureConf(f.id);
       if (conf.enabled && !f.active) start(f);
       else if (!conf.enabled && f.active) stop(f);
-      if (f.active && f.res && f.res.widget) taskbar.setPlace(f.res.widget, conf.place);
+      if (f.active && f.res && f.res.group) f.res.group.setPlace(conf.place);
     }
   },
+  // Asks every running feature to write what it still holds in memory (history files and the like).
+  flushAll() { for (const { mod } of loaded) { try { mod.flush && mod.flush(); } catch (e) { console.error(`[core] module ${mod.id} failed to flush`, e); } } },
   disposeAll() { for (const { mod } of loaded) { try { mod.dispose && mod.dispose(); } catch {} } },
 };

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
 <link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="../../../core/assets/rings.css">
 <style>
   html, body { height: 100%; }
   body { display: flex; align-items: center; padding: 4px 0; }
@@ -13,7 +14,12 @@
   }
   #w:hover, body.hovered #w { background: var(--tb-hover); }
   #w:active { background: var(--tb-press); }
-  .drop { width: 22px; height: 28px; flex-shrink: 0; overflow: visible; }
+  .drop { width: 15px; height: 19px; flex-shrink: 0; overflow: visible; }
+  .rings { --ok: var(--water); --warn: var(--due); --track: rgba(127, 140, 150, .28); --fg: var(--tb-text); }
+  .rings .ra { stroke: var(--water); }
+  body.due .rings .ra { stroke: var(--due); }
+  body.paused .rings .ra { stroke: var(--tb-muted); }
+  .rings .rc { font-size: 0; }
   .drop .shell { fill: none; stroke: var(--tb-muted); stroke-width: 1.6; transition: stroke .3s; }
   .drop .liquid { transition: transform .9s var(--ease); }
   .drop .shine { stroke: #fff; stroke-opacity: .7; stroke-width: 1.6; fill: none; stroke-linecap: round; }
@@ -52,6 +58,7 @@
     </svg>
     <div class="txt"><span class="main num" id="main">--</span><span class="sub num" id="sub"></span></div>
   </div>
+  <script src="../../../core/assets/rings.js"></script>
   <script src="shared.js"></script>
   <script src="widget.js"></script>
 </body>
